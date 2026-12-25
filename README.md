@@ -394,19 +394,25 @@ See [PRIVACY.md](PRIVACY.md) for the full privacy policy and [SECURITY.md](SECUR
 - Manual only: no watcher, no scheduled task, no auto-rotate, and no shell profile hook. `enable` does not modify environment variables or restart your engine; it prints the exports to apply yourself.
 - Backups contain tokens in plain JSON. Keep the cfw data directory's `backups/` folder private and never commit it; `.gitignore` ignores `*.bak` and `backups/`.
 
-## Companion script: opencode-free.sh (Linux)
+## Companion scripts: opencode-free
 
-`opencode-free.sh` is a Linux-only bash wrapper for the OpenCode desktop app. It watches the OpenCode log for free-tier quota errors and automatically rotates the WARP egress IP (up to 2 retries with a cooldown), then restarts the app through the proxy. It is the automated counterpart to the manual `cfw rotate` command.
+`opencode-free.sh` is the Linux bash wrapper, and `opencode-free.ps1` is its Windows PowerShell counterpart. Both watch the OpenCode log for free-tier quota errors, rotate the WARP egress IP (up to 2 retries with a cooldown), then restart the app through the proxy. They are automated counterparts to the manual `cfw rotate` command.
 
-Usage:
+Linux usage:
 ```bash
 chmod +x opencode-free.sh
 OC_APP=/path/to/opencode ./opencode-free.sh
 ```
 
-Environment variables: `OC_APP`, `OC_WARP`, `OC_LOG`, `OC_PROXY_PORT` (default 40000), `OC_COOLDOWN` (default 45s), `OC_NO_ROTATE=1` (disable rotation).
+Windows usage:
+```powershell
+$env:OC_APP = 'C:\Path\To\OpenCode.exe'
+powershell -NoProfile -ExecutionPolicy Bypass -File .\opencode-free.ps1
+```
 
-This script requires `warp-cli`, `curl`, and the OpenCode desktop app. It does not run on Windows or macOS.
+Both scripts support `OC_APP`, `OC_WARP`, `OC_LOG`, `OC_PROXY_PORT` (default 40000), `OC_COOLDOWN` (default 45 seconds), and `OC_NO_ROTATE` (set to `1` to disable rotation). The Windows script stores its state and wrapper PID under `%LOCALAPPDATA%\opencode-free` and uses `curl.exe` for the proxy trace.
+
+These scripts require `warp-cli`, curl (`curl.exe` on Windows), and the OpenCode desktop app. The bash script is for Linux; the PowerShell script is the Windows counterpart.
 ## Repository structure
 
 ```text
@@ -416,6 +422,7 @@ cfw-cli/
 ├── cfw.ps1
 ├── cfw-install.ps1
 ├── opencode-free.sh
+├── opencode-free.ps1
 ├── VERSION
 ├── README.md
 ├── LICENSE
@@ -427,7 +434,8 @@ cfw-cli/
 | `cfw.ps1` | Main CLI: status, lifecycle, diagnostic, backup, restore, config, version, completion, and help commands. |
 | `VERSION` | Current cfw release version. |
 | `cfw-install.ps1` | Idempotent installer for the `~/.local/bin` shims and platform PATH setup. |
-| `opencode-free.sh` | Linux-only bash wrapper: auto-rotates WARP egress when OpenCode hits free-tier quota (companion to manual `cfw rotate`). |
+| `opencode-free.sh` | Linux bash wrapper: auto-rotates WARP egress when OpenCode hits free-tier quota (companion to manual `cfw rotate`). |
+| `opencode-free.ps1` | Windows PowerShell counterpart to `opencode-free.sh`, with the same quota monitoring and WARP rotation behavior. |
 | `README.md` | This documentation. |
 | `LICENSE` | MIT license text. |
 | `.gitignore` | Ignores generated and runtime artifacts: `*.bak`, `*.tmp`, `*.log`, `backups/`, `__pycache__/`, `.DS_Store`, `Thumbs.db`. |
