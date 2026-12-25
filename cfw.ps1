@@ -160,6 +160,7 @@ function Write-Box {
         $len = (Get-RowText -Row $r).Length
         if ($len -gt $maxRow) { $maxRow = $len }
     }
+    if ($maxRow + 4 -gt $cap) { $cap = [Math]::Min($maxRow + 4, [Math]::Max(48, $consoleWidth - 2)) }
     $computed = [Math]::Max($MinWidth, [Math]::Max($maxRow + 4, $Title.Length + 7))
     if ($Width -le 0) {
         $Width = [Math]::Min($computed, $cap)
@@ -2132,7 +2133,7 @@ function Show-Help {
     Write-Host ''
     Write-SectionLabel 'Notes'
     Write-Host '    Manual only: no auto-rotate or shell profile hook. WARP and OpenCode installs require confirmation.' -ForegroundColor 'DarkGray'
-    Write-Host '    OpenCode auto-install uses npm if it is missing during rotate or clear-identity.' -ForegroundColor 'DarkGray'
+    Write-Host '    OpenCode auto-install via npm if missing during rotate or clear-identity.' -ForegroundColor 'DarkGray'
     Write-Host '    After enable, restart the engine manually to pick up the proxy.' -ForegroundColor 'DarkGray'
     Write-Host '    Engine DB: ~/.local/share/opencode/opencode.db' -ForegroundColor 'DarkGray'
     Write-Host ''
