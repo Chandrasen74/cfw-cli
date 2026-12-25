@@ -20,7 +20,7 @@ Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macO
 | [Demo](#demo) | Illustrative terminal output |
 | [What this project does](#what-this-project-does) | Scope of `cfw` and what it deliberately does not do |
 | [Features](#features) | Capabilities at a glance |
-| [Requirements](#requirements) | WARP, PowerShell 7+, curl, and optional Python |
+| [Requirements](#requirements) | WARP, OpenCode, PowerShell 7+, curl, and optional Python |
 | [Install](#install) | Cloning and running `cfw-install.ps1` |
 | [Quick start](#quick-start) | First commands and the main commands |
 | [Commands](#commands) | Command reference, options, and exit codes |
@@ -45,7 +45,7 @@ Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macO
 `cfw` is a cross-platform CLI that wraps `warp-cli` (Cloudflare WARP) in SOCKS5 proxy mode on `127.0.0.1:40000` for manual egress control, and purges the local OpenCode free identity data when asked.
 
 - **Manual only.** Commands run when you run them. There is no watcher, no scheduled task, no auto-rotate, and no shell profile hook.
-- **Requires Cloudflare WARP.** If `warp-cli` is missing, an interactive first run offers to install WARP after confirmation. It drives `warp-cli` (`status`, `registration show`, `registration new`, `registration delete`, `mode proxy`, `proxy port`, `connect`, `disconnect`, `--version`).
+- **Requires Cloudflare WARP.** If `warp-cli` is missing, an interactive first run offers to install WARP after confirmation. It drives `warp-cli` (`status`, `registration show`, `registration new`, `registration delete`, `mode proxy`, `proxy port`, `connect`, `disconnect`, `--version`). When OpenCode is not found and its engine home is also missing, `rotate` and `clear-identity` offer an optional `npm install -g opencode-ai` after confirmation.
 - **Installable CLI.** `cfw-install.ps1` writes a `cfw` bash shim into `~/.local/bin` on all platforms, plus a `cfw.cmd` shim on Windows. It registers that folder on PATH for the current session and in the platform's user PATH setup.
 
 ## Features
@@ -53,7 +53,7 @@ Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macO
 - Installable CLI with `~/.local/bin` shims for PowerShell and bash, plus a `cfw.cmd` shim on Windows
 - Colored, boxed output with spinners during waits in interactive terminals (plain polling when output is redirected)
 - `status` table and JSON status output: WARP engine, egress proxy and IP, local state, and a suggested next command
-- `doctor` diagnostics for WARP, curl, Python, local files, data directory access, and proxy port
+- `doctor` diagnostics for WARP, OpenCode, curl, Python, local files, data directory access, and proxy port
 - Timestamped `backup` and confirmation-protected `restore` for engine auth and database files
 - Configurable port, probe URL, rotation attempts, and probe timeout
 - PowerShell argument completion script through `cfw completion`
@@ -62,14 +62,15 @@ Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macO
 - Free identity purge for `auth.json` and `opencode.db` (via Python `sqlite3`) with timestamped backups
 - Environment overrides for the WARP binary, data folder, and engine home
 - Idempotent installer: safe to re-run after moving the folder
-- No dependencies beyond PowerShell 7+, WARP, standard `curl`, and optional Python 3
+- No required dependencies beyond PowerShell 7+, WARP, and standard `curl`; Python 3 and npm are optional
 
 ## Requirements
 
 | Requirement | Needed for | Details |
 | --- | --- | --- |
 | Windows, Linux, or macOS | All commands | PowerShell 7+ (`pwsh`) is required. The scripts are saved as UTF-8 with BOM and CRLF. |
-| Cloudflare WARP (`warp-cli`) | `status`, `enable`, `rotate` | If WARP is missing, an interactive first run can install it after you confirm: Windows uses `winget install --id Cloudflare.Warp -e --accept-source-agreements --accept-package-agreements`, macOS uses `brew install --cask cloudflare-warp`, and Linux uses `sudo apt-get install -y cloudflare-warp`, `sudo dnf install -y cloudflare-warp`, or `sudo pacman -S --noconfirm cloudflare-warp`, depending on the available package manager. You can also download it from [1.1.1.1](https://1.1.1.1/). Detection checks common platform install locations, then `PATH`. |
+| Cloudflare WARP (`warp-cli`) | `status`, `enable`, `rotate` | If WARP is missing, an interactive first run can install it after you confirm: Windows uses `winget install --id Cloudflare.Warp -e --accept-source-agreements --accept-package-agreements`, macOS uses `brew install --cask cloudflare-warp`, and Linux uses `sudo apt-get install -y cloudflare-warp`, `sudo dnf install -y cloudflare-warp`, or `sudo pacman -S --noconfirm cloudflare-warp`, depending on the available package manager. You can also download it from [1.1.1.1](https://1.1.1.1/). Detection checks common platform install locations, then `PATH`. When OpenCode is missing and its engine home does not exist, `rotate` and `clear-identity` also offer the optional npm install after confirmation. |
+| OpenCode (`opencode`) | Diagnostics and optional install | `doctor` and `status` report whether the CLI is on `PATH`. When both the CLI and engine home are missing, interactive `rotate` and `clear-identity` can install it with `npm install -g opencode-ai` after confirmation. In non-interactive use, cfw prints the install command instead. |
 | `curl` | Egress IP probe | Standard `curl` is used on Linux and macOS. On Windows, `curl.exe` is resolved from `PATH` and then `%SystemRoot%\System32\curl.exe`. It probes `https://cloudflare.com/cdn-cgi/trace` through the local WARP proxy. |
 | Python 3 (optional) | `opencode.db` purge in `rotate` and `clear-identity` | Only needed when `opencode.db` exists. `cfw` searches for `python3`, `python`, or `py` on `PATH`, plus common platform install locations. Uses only the standard library (`sqlite3`, `json`, `os`, `sys`, `time`). |
 
@@ -113,7 +114,7 @@ The installer is idempotent. If you move the repository folder, re-run `cfw-inst
 pwsh -NoProfile -File ./cfw.ps1 status
 ```
 
-If `warp-cli` is missing on the first run, `cfw` offers to install Cloudflare WARP. The default answer is No. Confirm only if you want to run the listed platform installer.
+If `warp-cli` is missing on the first run, `cfw` offers to install Cloudflare WARP. The default answer is No. Confirm only if you want to run the listed platform installer. `rotate` and `clear-identity` can also offer to install OpenCode with npm when both the CLI and engine home are missing.
 
 ## Quick start
 
@@ -207,6 +208,7 @@ Colors are omitted here; in an interactive terminal the border, glyphs, and valu
 │   prefs file  %APPDATA%\cfw-code\egress.json                         │
 │   engine DB   opencode.db · 1.18 GB                                  │
 │   engine home ~\.local\share\opencode                                │
+│   OpenCode    %LOCALAPPDATA%\Programs\opencode\opencode.exe          │
 │   backups     0 files · %APPDATA%\cfw-code\backups                   │
 │                                                                      │
 │   next        cfw rotate  switch to a fresh egress identity          │
@@ -276,11 +278,11 @@ unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 
 ## Doctor
 
-`cfw doctor` runs local checks and prints an `ok`, warning, or failure for each item. WARP and curl are critical checks, so the command exits 1 if either is missing. Python, prefs, the database, data directory access, the configured proxy port, and the backups folder are reported as optional or non-critical checks. The doctor command does not connect or disconnect WARP, edit prefs, or change engine files.
+`cfw doctor` runs local checks and prints an `ok`, warning, or failure for each item. WARP and curl are critical checks, so the command exits 1 if either is missing. OpenCode, Python, prefs, the database, data directory access, the configured proxy port, and the backups folder are reported as optional or non-critical checks. The doctor command does not connect or disconnect WARP, edit prefs, or change engine files.
 
 ## Version
 
-`cfw version` prints the version from the repository's `VERSION` file, plus the current platform and PowerShell version. If the `VERSION` file is absent or empty, the command reports `1.3.0-dev`. Use `cfw --version`, `cfw -version`, or `cfw -v` for the same output.
+`cfw version` prints the version from the repository's `VERSION` file, plus the current platform and PowerShell version. If the `VERSION` file is absent or empty, the command reports `1.3.1-dev`. Use `cfw --version`, `cfw -version`, or `cfw -v` for the same output.
 
 ## Backup and restore
 
@@ -392,6 +394,19 @@ See [PRIVACY.md](PRIVACY.md) for the full privacy policy and [SECURITY.md](SECUR
 - Manual only: no watcher, no scheduled task, no auto-rotate, and no shell profile hook. `enable` does not modify environment variables or restart your engine; it prints the exports to apply yourself.
 - Backups contain tokens in plain JSON. Keep the cfw data directory's `backups/` folder private and never commit it; `.gitignore` ignores `*.bak` and `backups/`.
 
+## Companion script: opencode-free.sh (Linux)
+
+`opencode-free.sh` is a Linux-only bash wrapper for the OpenCode desktop app. It watches the OpenCode log for free-tier quota errors and automatically rotates the WARP egress IP (up to 2 retries with a cooldown), then restarts the app through the proxy. It is the automated counterpart to the manual `cfw rotate` command.
+
+Usage:
+```bash
+chmod +x opencode-free.sh
+OC_APP=/path/to/opencode ./opencode-free.sh
+```
+
+Environment variables: `OC_APP`, `OC_WARP`, `OC_LOG`, `OC_PROXY_PORT` (default 40000), `OC_COOLDOWN` (default 45s), `OC_NO_ROTATE=1` (disable rotation).
+
+This script requires `warp-cli`, `curl`, and the OpenCode desktop app. It does not run on Windows or macOS.
 ## Repository structure
 
 ```text
@@ -400,6 +415,7 @@ cfw-cli/
 │   └── demo.svg
 ├── cfw.ps1
 ├── cfw-install.ps1
+├── opencode-free.sh
 ├── VERSION
 ├── README.md
 ├── LICENSE
@@ -411,6 +427,7 @@ cfw-cli/
 | `cfw.ps1` | Main CLI: status, lifecycle, diagnostic, backup, restore, config, version, completion, and help commands. |
 | `VERSION` | Current cfw release version. |
 | `cfw-install.ps1` | Idempotent installer for the `~/.local/bin` shims and platform PATH setup. |
+| `opencode-free.sh` | Linux-only bash wrapper: auto-rotates WARP egress when OpenCode hits free-tier quota (companion to manual `cfw rotate`). |
 | `README.md` | This documentation. |
 | `LICENSE` | MIT license text. |
 | `.gitignore` | Ignores generated and runtime artifacts: `*.bak`, `*.tmp`, `*.log`, `backups/`, `__pycache__/`, `.DS_Store`, `Thumbs.db`. |
