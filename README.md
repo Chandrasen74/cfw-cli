@@ -78,6 +78,14 @@ PowerShell 7+ (`pwsh`) is required on Windows, Linux, and macOS. Run the install
 pwsh -NoProfile -File ./cfw-install.ps1
 ```
 
+### One-line install (no clone)
+
+Download and run the installer in one step (PowerShell 7+):
+
+```powershell
+irm https://raw.githubusercontent.com/Chandrasen74/cfw-cli/main/cfw-install.ps1 -OutFile $env:TEMP\cfw-install.ps1; irm https://raw.githubusercontent.com/Chandrasen74/cfw-cli/main/cfw.ps1 -OutFile $env:TEMP\cfw.ps1; & $env:TEMP\cfw-install.ps1
+```
+
 **What the installer does**
 
 - Creates `~/.local/bin` if it does not exist.

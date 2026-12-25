@@ -1,0 +1,107 @@
+name: Build release assets
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PS2EXE
+        shell: pwsh
+        run: Install-Module PS2EXE -Force -Scope CurrentUser
+      - name: Compile cfw.exe
+        shell: pwsh
+        run: |
+          Import-Module PS2EXE
+          Invoke-PS2EXE -InputFile .\cfw.ps1 -OutputFile .\cfw.exe -NoConsole:$false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cfw-windows
+          path: cfw.exe
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build .deb
+        run: |
+          set -e
+          VER="${GITHUB_REF_NAME#v}"
+          [ -z "$VER" ] && VER="1.0.0"
+          ROOT="/tmp/cfw-cli_${VER}"
+          mkdir -p "$ROOT/usr/local/share/cfw" "$ROOT/usr/local/bin" "$ROOT/DEBIAN"
+          cp cfw.ps1 cfw-install.ps1 "$ROOT/usr/local/share/cfw/"
+          cat > "$ROOT/usr/local/bin/cfw" <<'EOF'
+#!/usr/bin/env bash
+exec pwsh -NoProfile -ExecutionPolicy Bypass -File /usr/local/share/cfw/cfw.ps1 "$@"
+EOF
+          chmod +x "$ROOT/usr/local/bin/cfw"
+          cat > "$ROOT/DEBIAN/control" <<EOF
+Package: cfw-cli
+Version: $VER
+Section: utils
+Priority: optional
+Architecture: all
+Depends: powershell
+Maintainer: Chandrasen74
+Description: Manual egress control CLI for Cloudflare WARP + OpenCode
+EOF
+          dpkg-deb --build "$ROOT" "cfw-cli_${VER}_all.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cfw-linux
+          path: "*.deb"
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build .pkg
+        run: |
+          set -e
+          VER="${GITHUB_REF_NAME#v}"
+          [ -z "$VER" ] && VER="1.0.0"
+          ROOT="/tmp/cfw-cli"
+          rm -rf "$ROOT"
+          mkdir -p "$ROOT/usr/local/share/cfw" "$ROOT/usr/local/bin"
+          cp cfw.ps1 cfw-install.ps1 "$ROOT/usr/local/share/cfw/"
+          cat > "$ROOT/usr/local/bin/cfw" <<'EOF'
+#!/usr/bin/env bash
+exec pwsh -NoProfile -ExecutionPolicy Bypass -File /usr/local/share/cfw/cfw.ps1 "$@"
+EOF
+          chmod +x "$ROOT/usr/local/bin/cfw"
+          pkgbuild --root "$ROOT" --identifier com.chandrasen74.cfw-cli --version "$VER" "cfw-cli_${VER}.pkg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cfw-macos
+          path: "*.pkg"
+
+  build-archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create zip
+        run: zip -r cfw-cli.zip cfw.ps1 cfw-install.ps1 README.md LICENSE .gitignore assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cfw-archive
+          path: cfw-cli.zip
+
+  release-assets:
+    needs: [build-windows, build-linux, build-macos, build-archive]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for f in $(find artifacts -type f); do
+            gh release upload "${{ github.event.release.tag_name }}" "$f" --clobber
+          done
