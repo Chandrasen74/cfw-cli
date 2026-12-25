@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1180" viewBox="0 0 1280 1180" role="img" aria-label="cfw CLI demo terminal output">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d1117"/><stop offset="1" stop-color="#161b22"/></linearGradient>
+    <linearGradient id="win" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f242c"/><stop offset="1" stop-color="#161b22"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="16" stdDeviation="24" flood-color="#000000" flood-opacity="0.55"/></filter>
+  </defs>
+  <rect width="1280" height="1180" fill="url(#bg)"/>
+  <g filter="url(#shadow)">
+    <rect x="70" y="60" width="1140" height="1060" rx="16" ry="16" fill="url(#win)" stroke="#30363d" stroke-width="1"/>
+    <rect x="70" y="60" width="1140" height="46" rx="16" ry="16" fill="#21262d"/>
+    <rect x="70" y="90" width="1140" height="16" fill="#21262d"/>
+    <circle cx="102" cy="83" r="7" fill="#ff5f57"/><circle cx="128" cy="83" r="7" fill="#febc2e"/><circle cx="154" cy="83" r="7" fill="#28c840"/>
+    <text x="640" y="89" text-anchor="middle" font-family="Consolas, 'Cascadia Mono', 'DejaVu Sans Mono', 'Courier New', monospace" font-size="13" fill="#8b949e">cfw - cfw-cli</text>
+  </g>
+  <g font-family="Consolas, 'Cascadia Mono', 'DejaVu Sans Mono', 'Courier New', monospace" font-size="16" xml:space="preserve">
+    <text x="96" y="124" fill="#32d74b">$</text>
+    <text x="116" y="124" fill="#e6edf3">cfw status</text>
+    <text x="96" y="152" fill="#58a6ff">╭─ cfw · status ───────────────────────────────────────────────────────╮</text>
+    <text x="96" y="176" fill="#58a6ff">│                                                                      │</text>
+    <text x="96" y="200" fill="#58a6ff">│   <tspan fill="#79c0ff" font-weight="700">WARP ENGINE</tspan>                                                        │</text>
+    <text x="96" y="224" fill="#8b949e">│   warp-cli    <tspan fill="#e6edf3">%ProgramFiles%\Cloudflare\Cloudflare WARP\warp-cli.exe </tspan>│</text>
+    <text x="96" y="248" fill="#8b949e">│   version     <tspan fill="#e6edf3">2026.9.4083.0                                          </tspan>│</text>
+    <text x="96" y="272" fill="#8b949e">│   state       <tspan fill="#32d74b">● Connected                                            </tspan>│</text>
+    <text x="96" y="296" fill="#8b949e">│   network     <tspan fill="#e6edf3">healthy                                                </tspan>│</text>
+    <text x="96" y="320" fill="#58a6ff">│                                                                      │</text>
+    <text x="96" y="344" fill="#58a6ff">│   <tspan fill="#79c0ff" font-weight="700">EGRESS</tspan>                                                             │</text>
+    <text x="96" y="368" fill="#8b949e">│   proxy       <tspan fill="#e6edf3">socks5h://127.0.0.1:40000                              </tspan>│</text>
+    <text x="96" y="392" fill="#8b949e">│   listener    <tspan fill="#32d74b">● listening on 127.0.0.1:40000                         </tspan>│</text>
+    <text x="96" y="416" fill="#8b949e">│   egress IP   <tspan fill="#32d74b">203.0.113.10                                           </tspan>│</text>
+    <text x="96" y="440" fill="#8b949e">│   warp        <tspan fill="#e6edf3">on                                                     </tspan>│</text>
+    <text x="96" y="464" fill="#58a6ff">│                                                                      │</text>
+    <text x="96" y="488" fill="#58a6ff">│   <tspan fill="#79c0ff" font-weight="700">LOCAL STATE</tspan>                                                        │</text>
+    <text x="96" y="512" fill="#8b949e">│   prefs       <tspan fill="#e6edf3">enabled · port 40000                                   </tspan>│</text>
+    <text x="96" y="536" fill="#8b949e">│   prefs file  <tspan fill="#e6edf3">%APPDATA%\cfw-code\egress.json                         </tspan>│</text>
+    <text x="96" y="560" fill="#8b949e">│   engine DB   <tspan fill="#e6edf3">opencode.db · 1.18 GB                                  </tspan>│</text>
+    <text x="96" y="584" fill="#8b949e">│   engine home <tspan fill="#e6edf3">~\.local\share\opencode                                </tspan>│</text>
+    <text x="96" y="608" fill="#8b949e">│   backups     <tspan fill="#e6edf3">0 files · %APPDATA%\cfw-code\backups                   </tspan>│</text>
+    <text x="96" y="632" fill="#58a6ff">│                                                                      │</text>
+    <text x="96" y="656" fill="#8b949e">│   next        <tspan fill="#58a6ff">cfw rotate</tspan><tspan fill="#8b949e">  switch to a fresh egress identity          </tspan>│</text>
+    <text x="96" y="680" fill="#58a6ff">│                                                                      │</text>
+    <text x="96" y="704" fill="#58a6ff">╰──────────────────────────────────────────────────────────────────────╯</text>
+  </g>
+  <g font-family="Consolas, 'Cascadia Mono', 'DejaVu Sans Mono', 'Courier New', monospace" font-size="16" xml:space="preserve">
+    <text x="96" y="732" fill="#32d74b">$</text>
+    <text x="96" y="756" fill="#8b949e">  -- Attempt 1 of 3 --</text>
+    <text x="96" y="780" fill="#32d74b">  ✓ Disconnected</text>
+    <text x="96" y="804" fill="#32d74b">  ✓ Registration deleted</text>
+    <text x="96" y="828" fill="#32d74b">  ✓ New registration created</text>
+    <text x="96" y="852" fill="#32d74b">  ✓ Connected to WARP</text>
+    <text x="96" y="876" fill="#e6edf3">  Rotated on attempt 1. New egress IP <tspan fill="#32d74b">203.0.113.24</tspan><tspan fill="#8b949e"> (warp on)</tspan></text>
+    <text x="96" y="900" fill="#79c0ff">  Free identity purge</text>
+    <text x="96" y="924" fill="#32d74b">  ✓ auth.json: removed opencode entry</text>
+    <text x="96" y="948" fill="#32d74b">  ✓ opencode.db: purged 1 credential, 1 account, 0 control account rows</text>
+    <text x="96" y="972" fill="#58a6ff">╭─ rotation complete ──────────────────────────────────────────────────────────╮</text>
+    <text x="96" y="996" fill="#8b949e">│   Result     rotated · attempt 1 of 3 · 203.0.113.10 -&gt; 203.0.113.24 │</text>
+    <text x="96" y="1020" fill="#8b949e">│   Identity   purged 1 credential, 1 account, 0 control rows          │</text>
+    <text x="96" y="1044" fill="#8b949e">│   Backups    %APPDATA%\cfw-code\backups                              │</text>
+    <text x="96" y="1068" fill="#8b949e">│   Next       Restart the engine to use the new identity.              │</text>
+    <text x="96" y="1092" fill="#58a6ff">╰──────────────────────────────────────────────────────────────────────────────────╯</text>
+  </g>
+</svg>
