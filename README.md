@@ -294,6 +294,8 @@ unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 
 ## Privacy and notes
 
+See [PRIVACY.md](PRIVACY.md) for the full privacy policy and [SECURITY.md](SECURITY.md) for how to report vulnerabilities. Questions and ideas are welcome in [GitHub Discussions](https://github.com/Chandrasen74/cfw-cli/discussions).
+
 - `cfw` runs entirely on your computer. It has no telemetry and never uploads files.
 - During normal operation, `cfw` makes the `curl` (or `curl.exe` on Windows) egress probe to `https://cloudflare.com/cdn-cgi/trace` through the local WARP SOCKS5 proxy (`127.0.0.1:40000`). If you confirm WARP installation, the selected package manager may also contact its configured repositories.
 - `cfw` modifies `auth.json` and `opencode.db` only during `rotate` and `clear-identity`. Whenever it changes those files, it writes a backup to the cfw data directory's `backups/` folder first.
@@ -330,3 +332,6 @@ The `~/.local/bin/cfw` shim is generated on all platforms, and `~/.local/bin/cfw
 MIT. See [LICENSE](LICENSE).
 
 Copyright (c) 2026 Chandrasen74.
+
+See also [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [PRIVACY.md](PRIVACY.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
