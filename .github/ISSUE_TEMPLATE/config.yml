@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/Chandrasen74/cfw-cli/security/advisories/new
+    about: Report a security issue privately (do not open a public issue).
+  - name: Questions and ideas
+    url: https://github.com/Chandrasen74/cfw-cli/discussions
+    about: Ask questions or share ideas in GitHub Discussions.
