@@ -5,7 +5,7 @@
     Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macOS.
     Commands: status, enable, disable, rotate, clear-identity, help.
 .NOTES
-    Manual only: no auto-rotate, no shell profile hook, no WARP installation.
+    Manual only: no auto-rotate, no shell profile hook. WARP install requires confirmation.
     Engine DB path defaults to ~/.local/share/opencode/opencode.db.
     Optional environment overrides: CFW_WARP_CLI, CFW_DATA_DIR, CFW_ENGINE_HOME.
 #>
@@ -1033,36 +1033,134 @@ function Test-PurgeSuccess {
 }
 
 # ---------------------------------------------------------------------------
-# Shared error box: WARP missing
+# WARP installation prompt and missing-WARP hints
 # ---------------------------------------------------------------------------
 
+function Get-WarpInstallCommands {
+    if ($script:OnWindows) {
+        return @('winget install --id Cloudflare.Warp -e --accept-source-agreements --accept-package-agreements')
+    }
+    if ($script:OnMac) {
+        return @('brew install --cask cloudflare-warp')
+    }
+    return @(
+        'sudo apt-get install -y cloudflare-warp'
+        'sudo dnf install -y cloudflare-warp'
+        'sudo pacman -S --noconfirm cloudflare-warp'
+    )
+}
+
 function Write-WarpMissing {
+    param([string]$Message = 'warp-cli was not found on this machine.')
     $rows = @(
         '',
         @(
             @{ Text = '  ✗ '; Color = 'Red' },
-            @{ Text = 'warp-cli was not found on this machine.'; Color = 'Red' }
+            @{ Text = $Message; Color = 'Red' }
         ),
         '',
-        @(
-            @{ Text = '  cfw '; Color = 'DarkGray' },
-            @{ Text = 'does not install WARP. Install Cloudflare WARP manually:'; Color = 'Gray' }
-        ),
-        @(
-            @{ Text = '    winget install --id Cloudflare.Warp -e'; Color = 'Cyan' }
-        ),
-        @(
-            @{ Text = '    https://1.1.1.1/'; Color = 'Cyan' }
-        ),
-        '',
-        @(
-            @{ Text = '  Then re-run: '; Color = 'DarkGray' },
-            @{ Text = 'cfw status'; Color = 'White' }
-        ),
-        ''
+        @{ Text = '  Install Cloudflare WARP with:'; Color = 'Gray' }
     )
+    foreach ($command in (Get-WarpInstallCommands)) {
+        $rows += ,@(@{ Text = ('    ' + $command); Color = 'Cyan' })
+    }
+    $rows += ,@(@{ Text = '  Download: https://1.1.1.1/'; Color = 'Cyan' })
+    $rows += ''
+    $rows += ,@(
+        @{ Text = '  Then re-run: '; Color = 'DarkGray' },
+        @{ Text = 'cfw status'; Color = 'White' }
+    )
+    $rows += ''
     Write-Box -Title 'Cloudflare WARP not found' -BorderColor 'Red' -TitleColor 'Red' -Rows $rows
     Write-Host ''
+}
+
+function Invoke-WarpInstallPrompt {
+    if ($env:CFW_WARP_CLI) {
+        Write-WarpMissing -Message 'CFW_WARP_CLI is set, but warp-cli could not be resolved.'
+        return $false
+    }
+    if (-not (Test-InteractiveOutput)) {
+        Write-WarpMissing
+        return $false
+    }
+
+    $commands = @(Get-WarpInstallCommands)
+    $rows = @('')
+    foreach ($command in $commands) {
+        $rows += ,@(@{ Text = ('  ' + $command); Color = 'Cyan' })
+    }
+    $rows += ,@(@{ Text = '  Download: https://1.1.1.1/'; Color = 'Cyan' })
+    $rows += ''
+    Write-Box -Title 'Cloudflare WARP not found' -BorderColor 'Yellow' -TitleColor 'Yellow' -Rows $rows
+    try {
+        $answer = Read-Host 'Install Cloudflare WARP now? [y/N]'
+    } catch {
+        Write-Host ('Could not read install choice: ' + $_.Exception.Message) -ForegroundColor 'Red'
+        return $false
+    }
+    if ($answer -notmatch '^(?i)y$') {
+        Write-Host 'WARP not installed; exiting.' -ForegroundColor 'Yellow'
+        return $false
+    }
+
+    $installer = $null
+    $installerPath = ''
+    $arguments = @()
+    if ($script:OnWindows) {
+        $installer = Get-Command 'winget.exe' -ErrorAction SilentlyContinue
+        if (-not $installer) { $installer = Get-Command 'winget' -ErrorAction SilentlyContinue }
+        if (-not $installer) {
+            Write-Step -Kind 'warn' -Text 'winget was not found; install WARP from the MSI download page.'
+            Write-Hint -Text 'https://developers.cloudflare.com/warp-client/get-started/windows/'
+            return $false
+        }
+        $arguments = @('install', '--id', 'Cloudflare.Warp', '-e', '--accept-source-agreements', '--accept-package-agreements')
+    } elseif ($script:OnMac) {
+        $installer = Get-Command 'brew' -ErrorAction SilentlyContinue
+        if (-not $installer) {
+            Write-Step -Kind 'warn' -Text 'Homebrew was not found; download Cloudflare WARP manually.'
+            Write-Hint -Text 'https://1.1.1.1/'
+            return $false
+        }
+        $arguments = @('install', '--cask', 'cloudflare-warp')
+    } else {
+        foreach ($packageManager in @('apt-get', 'dnf', 'pacman')) {
+            $installer = Get-Command $packageManager -ErrorAction SilentlyContinue
+            if ($installer) { break }
+        }
+        if (-not $installer) {
+            Write-Step -Kind 'warn' -Text 'No supported package manager was found; install WARP from Cloudflare packages.'
+            Write-Hint -Text 'https://pkg.cloudflareclient.com/'
+            return $false
+        }
+        switch ($installer.Name) {
+            'apt-get' { $arguments = @('apt-get', 'install', '-y', 'cloudflare-warp') }
+            'dnf' { $arguments = @('dnf', 'install', '-y', 'cloudflare-warp') }
+            'pacman' { $arguments = @('pacman', '-S', '--noconfirm', 'cloudflare-warp') }
+        }
+        $installerPath = 'sudo'
+    }
+    if (-not $installerPath) {
+        $installerPath = $installer.Source
+        if (-not $installerPath) { $installerPath = $installer.Name }
+    }
+
+    try {
+        $result = Invoke-ProcessWithSpinner -FilePath $installerPath -Arguments $arguments -Label 'Installing Cloudflare WARP' -DoneLabel 'Cloudflare WARP installer completed' -TimeoutSec 300
+        if ($result.ExitCode -ne 0) {
+            $errorText = [string]$result.Output
+            if (-not $errorText) { $errorText = 'Installer exited with code {0}.' -f $result.ExitCode }
+            Write-Step -Kind 'fail' -Text 'Cloudflare WARP installation failed' -Detail $errorText
+            return $false
+        }
+        if (Resolve-WarpCli) { return $true }
+        Write-WarpMissing -Message 'WARP still not found after installation.'
+        return $false
+    } catch {
+        Write-Step -Kind 'fail' -Text 'Cloudflare WARP installation failed' -Detail $_.Exception.Message
+        return $false
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -1073,8 +1171,8 @@ function Invoke-Status {
     Write-CommandHeader -Name 'status' -Subtitle 'Current WARP, egress, and local state'
     $warp = Resolve-WarpCli
     if (-not $warp) {
-        Write-WarpMissing
-        return 1
+        if (Invoke-WarpInstallPrompt) { $warp = Resolve-WarpCli } else { return 1 }
+        if (-not $warp) { return 1 }
     }
     $prefs = Load-Prefs
     $port = 40000
@@ -1212,8 +1310,8 @@ function Invoke-Enable {
     Write-CommandHeader -Name 'enable' -Subtitle 'Connect WARP in proxy mode and save egress prefs'
     $warp = Resolve-WarpCli
     if (-not $warp) {
-        Write-WarpMissing
-        return 1
+        if (Invoke-WarpInstallPrompt) { $warp = Resolve-WarpCli } else { return 1 }
+        if (-not $warp) { return 1 }
     }
     $port = 40000
     $ok = Connect-WarpProxy -WarpCli $warp -Port $port -ShowProgress
@@ -1320,8 +1418,8 @@ function Invoke-Rotate {
     Write-CommandHeader -Name 'rotate' -Subtitle 'Rotate WARP identity, then purge the free OpenCode identity'
     $warp = Resolve-WarpCli
     if (-not $warp) {
-        Write-WarpMissing
-        return 1
+        if (Invoke-WarpInstallPrompt) { $warp = Resolve-WarpCli } else { return 1 }
+        if (-not $warp) { return 1 }
     }
     $port = 40000
     $maxAttempts = 3
@@ -1567,7 +1665,7 @@ function Show-Help {
     Write-Host '    cfw clear-identity' -ForegroundColor 'White'
     Write-Host ''
     Write-SectionLabel 'Notes'
-    Write-Host '    Manual only: no auto-rotate, no shell profile hook, no WARP install.' -ForegroundColor 'DarkGray'
+    Write-Host '    Manual only: no auto-rotate or shell profile hook. WARP install requires confirmation.' -ForegroundColor 'DarkGray'
     Write-Host '    After enable, restart the engine manually to pick up the proxy.' -ForegroundColor 'DarkGray'
     Write-Host '    Engine DB: ~/.local/share/opencode/opencode.db' -ForegroundColor 'DarkGray'
     Write-Host ''

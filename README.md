@@ -39,7 +39,7 @@ Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macO
 `cfw` is a cross-platform CLI that wraps `warp-cli` (Cloudflare WARP) in SOCKS5 proxy mode on `127.0.0.1:40000` for manual egress control, and purges the local OpenCode free identity data when asked.
 
 - **Manual only.** Commands run when you run them. There is no watcher, no scheduled task, no auto-rotate, and no shell profile hook.
-- **Requires Cloudflare WARP.** `cfw` requires WARP to already be installed. It does not install WARP. It only drives `warp-cli` (`status`, `registration show`, `registration new`, `registration delete`, `mode proxy`, `proxy port`, `connect`, `disconnect`, `--version`).
+- **Requires Cloudflare WARP.** If `warp-cli` is missing, an interactive first run offers to install WARP after confirmation. It drives `warp-cli` (`status`, `registration show`, `registration new`, `registration delete`, `mode proxy`, `proxy port`, `connect`, `disconnect`, `--version`).
 - **Installable CLI.** `cfw-install.ps1` writes a `cfw` bash shim into `~/.local/bin` on all platforms, plus a `cfw.cmd` shim on Windows. It registers that folder on PATH for the current session and in the platform's user PATH setup.
 
 ## Features
@@ -59,7 +59,7 @@ Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macO
 | Requirement | Needed for | Details |
 | --- | --- | --- |
 | Windows, Linux, or macOS | All commands | PowerShell 7+ (`pwsh`) is required. The scripts are saved as UTF-8 with BOM and CRLF. |
-| Cloudflare WARP (`warp-cli`) | `status`, `enable`, `rotate` | Install Cloudflare WARP for your operating system before using `cfw`. The tool does not install WARP. It checks common install locations for the platform and then searches `PATH`. |
+| Cloudflare WARP (`warp-cli`) | `status`, `enable`, `rotate` | If WARP is missing, an interactive first run can install it after you confirm: Windows uses `winget install --id Cloudflare.Warp -e --accept-source-agreements --accept-package-agreements`, macOS uses `brew install --cask cloudflare-warp`, and Linux uses `sudo apt-get install -y cloudflare-warp`, `sudo dnf install -y cloudflare-warp`, or `sudo pacman -S --noconfirm cloudflare-warp`, depending on the available package manager. You can also download it from [1.1.1.1](https://1.1.1.1/). Detection checks common platform install locations, then `PATH`. |
 | `curl` | Egress IP probe | Standard `curl` is used on Linux and macOS. On Windows, `curl.exe` is resolved from `PATH` and then `%SystemRoot%\System32\curl.exe`. It probes `https://cloudflare.com/cdn-cgi/trace` through the local WARP proxy. |
 | Python 3 (optional) | `opencode.db` purge in `rotate` and `clear-identity` | Only needed when `opencode.db` exists. `cfw` searches for `python3`, `python`, or `py` on `PATH`, plus common platform install locations. Uses only the standard library (`sqlite3`, `json`, `os`, `sys`, `time`). |
 
@@ -94,6 +94,8 @@ The installer is idempotent. If you move the repository folder, re-run `cfw-inst
 ```powershell
 pwsh -NoProfile -File ./cfw.ps1 status
 ```
+
+If `warp-cli` is missing on the first run, `cfw` offers to install Cloudflare WARP. The default answer is No. Confirm only if you want to run the listed platform installer.
 
 ## Quick start
 
@@ -272,7 +274,8 @@ unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `Cloudflare WARP not found` box, exit 1 | `warp-cli` was not found in the standard WARP folders, on `PATH`, or via the Windows lookup, or `CFW_WARP_CLI` does not resolve. | Install Cloudflare WARP for your operating system, then re-run `cfw status`. On Windows, use `winget install --id Cloudflare.Warp -e` or `https://1.1.1.1/`. If WARP lives in a custom folder, point `CFW_WARP_CLI` at its executable. |
+| `Cloudflare WARP not found` box, exit 1 | `warp-cli` was not found in standard locations or on `PATH`, the install prompt was declined, or `CFW_WARP_CLI` does not resolve. | Confirm the install prompt, use the platform command listed in the box, or download WARP from [1.1.1.1](https://1.1.1.1/). When `CFW_WARP_CLI` is set but invalid, fix or unset it because cfw will not attempt an install. |
+| Cloudflare WARP installation failed or `warp-cli` is still missing | The package manager failed, the installer needs additional privileges or configuration, or the installed executable was not detected. | Read the installer error shown by cfw. Install manually from [1.1.1.1](https://1.1.1.1/) on Windows/macOS or [Cloudflare packages](https://pkg.cloudflareclient.com/) on Linux, then re-run `cfw status`. On Windows without winget, use the [WARP MSI instructions](https://developers.cloudflare.com/warp-client/get-started/windows/). |
 | `rotation refused` box, exit 1 | `warp-cli registration show` mentions `managed`, `mdm`, or `organization`. | `cfw rotate` only rotates personal / free registrations. Run `warp-cli registration show` to confirm, and rotate through your organization's process instead. |
 | `Proxy listener is not up on 127.0.0.1:40000` warning after `enable`, or `listener ○ not listening` in `status` | WARP reported `Connected` but the local SOCKS5 listener did not open within 8 s, or another process owns the port. | Check `warp-cli status`. Re-run `cfw enable` (it re-applies `mode proxy`, `proxy port 40000`, `connect`, and waits for the listener). Make sure nothing else is bound to port `40000`. |
 | Engine still connects directly | `cfw enable` only saves prefs and prints exports; it does not change environment variables or restart the engine. | Apply the `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` exports in the shell that starts the engine, then restart the engine manually. Use `cfw disable` and the unset snippets to return to a direct connection. |
@@ -284,9 +287,9 @@ unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 ## Privacy and notes
 
 - `cfw` runs entirely on your computer. It has no telemetry and never uploads files.
-- The only network call made by `cfw` is the `curl` (or `curl.exe` on Windows) egress probe to `https://cloudflare.com/cdn-cgi/trace` through the local WARP SOCKS5 proxy (`127.0.0.1:40000`). WARP itself connects to Cloudflare as it normally does.
+- During normal operation, `cfw` makes the `curl` (or `curl.exe` on Windows) egress probe to `https://cloudflare.com/cdn-cgi/trace` through the local WARP SOCKS5 proxy (`127.0.0.1:40000`). If you confirm WARP installation, the selected package manager may also contact its configured repositories.
 - `cfw` modifies `auth.json` and `opencode.db` only during `rotate` and `clear-identity`. Whenever it changes those files, it writes a backup to the cfw data directory's `backups/` folder first.
-- `cfw` does not install WARP and does not request elevation beyond whatever `warp-cli` itself requires.
+- `cfw` offers to install WARP only after an interactive confirmation. Linux package installation runs through `sudo` and may request elevation.
 - Manual only: no watcher, no scheduled task, no auto-rotate, and no shell profile hook. `enable` does not modify environment variables or restart your engine; it prints the exports to apply yourself.
 - Backups contain tokens in plain JSON. Keep the cfw data directory's `backups/` folder private and never commit it; `.gitignore` ignores `*.bak` and `backups/`.
 
