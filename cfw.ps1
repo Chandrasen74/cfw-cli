@@ -39,7 +39,7 @@ if ($env:CFW_DATA_DIR) {
 $PrefsFile = Join-Path $DataDir 'egress.json'
 $BackupDir = Join-Path $DataDir 'backups'
 $ConfigFile = Join-Path $DataDir 'config.json'
-$script:Version = '1.3.1'
+$script:Version = '1.3.2'
 $script:Config = [ordered]@{
     port = 40000
     probeUrl = 'https://cloudflare.com/cdn-cgi/trace'
