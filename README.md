@@ -1,9 +1,9 @@
 # cfw
 
-Manual egress control for Cloudflare WARP + OpenCode on Windows.
+Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macOS.
 
-[![PowerShell 5.1+](https://img.shields.io/badge/PowerShell-5.1%2B-5391FE?style=flat-square&logo=powershell&logoColor=white)](#requirements)
-[![Windows](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square&logo=windows&logoColor=white)](#requirements)
+[![PowerShell 7+](https://img.shields.io/badge/PowerShell-7%2B-5391FE?style=flat-square&logo=powershell&logoColor=white)](#requirements)
+[![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-0078D6?style=flat-square)](#requirements)
 [![Cloudflare WARP](https://img.shields.io/badge/Cloudflare%20WARP-proxy%20mode-F38020?style=flat-square&logo=cloudflare&logoColor=white)](#requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
@@ -20,7 +20,7 @@ Manual egress control for Cloudflare WARP + OpenCode on Windows.
 | [Demo](#demo) | Illustrative terminal output |
 | [What this project does](#what-this-project-does) | Scope of `cfw` and what it deliberately does not do |
 | [Features](#features) | Capabilities at a glance |
-| [Requirements](#requirements) | WARP, PowerShell, `curl.exe`, and optional Python |
+| [Requirements](#requirements) | WARP, PowerShell 7+, curl, and optional Python |
 | [Install](#install) | Cloning and running `cfw-install.ps1` |
 | [Quick start](#quick-start) | First commands and the five main commands |
 | [Commands](#commands) | Command reference, options, and exit codes |
@@ -36,15 +36,15 @@ Manual egress control for Cloudflare WARP + OpenCode on Windows.
 
 ## What this project does
 
-`cfw` is a small Windows CLI that wraps `warp-cli` (Cloudflare WARP) in SOCKS5 proxy mode on `127.0.0.1:40000` for manual egress control, and purges the local OpenCode free identity data when asked.
+`cfw` is a cross-platform CLI that wraps `warp-cli` (Cloudflare WARP) in SOCKS5 proxy mode on `127.0.0.1:40000` for manual egress control, and purges the local OpenCode free identity data when asked.
 
 - **Manual only.** Commands run when you run them. There is no watcher, no scheduled task, no auto-rotate, and no shell profile hook.
 - **Requires Cloudflare WARP.** `cfw` requires WARP to already be installed. It does not install WARP. It only drives `warp-cli` (`status`, `registration show`, `registration new`, `registration delete`, `mode proxy`, `proxy port`, `connect`, `disconnect`, `--version`).
-- **Installable CLI.** `cfw-install.ps1` writes `cfw.cmd` and `cfw` shims into `%USERPROFILE%\.local\bin` so `cfw` works from cmd, PowerShell, and bash / Git Bash.
+- **Installable CLI.** `cfw-install.ps1` writes a `cfw` bash shim into `~/.local/bin` on all platforms, plus a `cfw.cmd` shim on Windows. It registers that folder on PATH for the current session and in the platform's user PATH setup.
 
 ## Features
 
-- Installable CLI with `%USERPROFILE%\.local\bin` shims for cmd / PowerShell and bash / Git Bash
+- Installable CLI with `~/.local/bin` shims for PowerShell and bash, plus a `cfw.cmd` shim on Windows
 - Colored, boxed output with spinners during waits in interactive terminals (plain polling when output is redirected)
 - `status` table: WARP engine, egress proxy and IP, local state, and a suggested next command
 - `enable` / `disable` lifecycle: WARP registration, proxy mode, proxy port, connection checks, saved prefs, and PowerShell / bash export and unset snippets
@@ -52,16 +52,16 @@ Manual egress control for Cloudflare WARP + OpenCode on Windows.
 - Free identity purge for `auth.json` and `opencode.db` (via Python `sqlite3`) with timestamped backups
 - Environment overrides for the WARP binary, data folder, and engine home
 - Idempotent installer: safe to re-run after moving the folder
-- No dependencies beyond Windows PowerShell, WARP, `curl.exe`, and optional Python
+- No dependencies beyond PowerShell 7+, WARP, standard `curl`, and optional Python 3
 
 ## Requirements
 
 | Requirement | Needed for | Details |
 | --- | --- | --- |
-| Windows | All commands | Windows PowerShell 5.1 or PowerShell 7+. Both scripts are saved as UTF-8 with BOM and CRLF so Windows PowerShell 5.1 reads the box and status glyphs correctly. |
-| Cloudflare WARP (`warp-cli`) | `status`, `enable`, `rotate` | Must already be installed. `cfw` does not install WARP. Detection order: `%ProgramFiles%\Cloudflare\Cloudflare WARP\warp-cli.exe`, `%ProgramFiles(x86)%\Cloudflare\Cloudflare WARP\warp-cli.exe`, `%LOCALAPPDATA%\Cloudflare\Cloudflare WARP\warp-cli.exe`, then `warp-cli.exe` / `warp-cli` on `PATH`, then `where.exe warp-cli`. If none is found, `cfw` prints a box with `winget install --id Cloudflare.Warp -e` and `https://1.1.1.1/` hints, then exits 1. |
-| `curl.exe` | Egress IP probe | Bundled with Windows 10+. Resolved from `PATH`, then `%SystemRoot%\System32\curl.exe`. Probes `https://cloudflare.com/cdn-cgi/trace` through the local WARP proxy. |
-| Python (optional) | `opencode.db` purge in `rotate` and `clear-identity` | Only needed when `opencode.db` exists. Found as `python.exe`, `python3.exe`, or `py.exe` on `PATH` (Windows Store `WindowsApps` aliases are skipped), then scanned from `%LOCALAPPDATA%\Programs\Python\Python*`, `%ProgramFiles%\Python*`, and `C:\Python*` (highest version wins). Uses only the standard library (`sqlite3`, `json`, `os`, `sys`, `time`). |
+| Windows, Linux, or macOS | All commands | PowerShell 7+ (`pwsh`) is required. The scripts are saved as UTF-8 with BOM and CRLF. |
+| Cloudflare WARP (`warp-cli`) | `status`, `enable`, `rotate` | Install Cloudflare WARP for your operating system before using `cfw`. The tool does not install WARP. It checks common install locations for the platform and then searches `PATH`. |
+| `curl` | Egress IP probe | Standard `curl` is used on Linux and macOS. On Windows, `curl.exe` is resolved from `PATH` and then `%SystemRoot%\System32\curl.exe`. It probes `https://cloudflare.com/cdn-cgi/trace` through the local WARP proxy. |
+| Python 3 (optional) | `opencode.db` purge in `rotate` and `clear-identity` | Only needed when `opencode.db` exists. `cfw` searches for `python3`, `python`, or `py` on `PATH`, plus common platform install locations. Uses only the standard library (`sqlite3`, `json`, `os`, `sys`, `time`). |
 
 ## Install
 
@@ -72,47 +72,27 @@ git clone https://github.com/Chandrasen74/cfw-cli.git
 cd cfw-cli
 ```
 
-Run the installer from PowerShell:
+PowerShell 7+ (`pwsh`) is required on Windows, Linux, and macOS. Run the installer from the repository folder:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\cfw-install.ps1
+pwsh -NoProfile -File ./cfw-install.ps1
 ```
 
 **What the installer does**
 
-- Creates `%USERPROFILE%\.local\bin` if it does not exist.
-- Adds `%USERPROFILE%\.local\bin` to the user `PATH` if it is not already listed, and adds it to the current session `PATH`.
-- Writes `cfw.cmd` (cmd / PowerShell shim), ASCII with CRLF.
-- Writes `cfw` (bash / Git Bash shim), UTF-8 without BOM, LF.
-- Runs a self-check (`cfw.cmd --help`) and reports whether it exited 0.
+- Creates `~/.local/bin` if it does not exist.
+- On Windows, adds `~/.local/bin` to the user `PATH` and current session, and writes `cfw.cmd` for cmd and PowerShell.
+- On Linux and macOS, idempotently adds a marked PATH block to `~/.profile` and to existing `~/.bashrc` and `~/.zshrc` files, and updates the current session PATH.
+- Writes the `cfw` bash shim on every platform and marks it executable with `chmod +x` on Linux and macOS.
+- Runs a self-check using `cfw.cmd --help` on Windows or the bash shim directly on Linux and macOS.
 - Exits 0 on success. Exits 1 if `cfw.ps1` is missing next to `cfw-install.ps1` or a shim cannot be written.
 
-The shims it writes look like this (`<repo>` is the absolute path to the folder containing `cfw.ps1`):
+On Linux and macOS, open a new shell or run `source ~/.profile` after installation to load the PATH change. The installer handles the shim's executable permission.
 
-`cfw.cmd`:
-
-```bat
-@echo off
-powershell -NoProfile -ExecutionPolicy Bypass -File "<repo>\cfw.ps1" %*
-exit /b %ERRORLEVEL%
-```
-
-`cfw`:
-
-```bash
-#!/usr/bin/env bash
-# cfw shim for bash / Git Bash. Generated by cfw-install.ps1.
-exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>/cfw.ps1" "$@"
-```
-
-In the generated `cfw` shim, `<repo>` has forward slashes instead of backslashes.
-
-The installer is idempotent. If you move the repository folder, re-run `cfw-install.ps1`: it regenerates both shims with the new absolute path and leaves the existing `PATH` entry alone. Open a new terminal afterwards so the updated `PATH` is picked up.
-
-You can skip the installer and run the script directly:
+The installer is idempotent. If you move the repository folder, re-run `cfw-install.ps1` to regenerate the shims with the new absolute path. Existing PATH setup is left in place. You can also run the script directly:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\cfw.ps1 status
+pwsh -NoProfile -File ./cfw.ps1 status
 ```
 
 ## Quick start
@@ -251,10 +231,10 @@ unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 
 `rotate` and `clear-identity` both run the purge. `clear-identity` runs nothing else and does not require WARP.
 
-- `auth.json` (`%USERPROFILE%\.local\share\opencode\auth.json`): if it exists and contains an `opencode` entry, the file is copied to `%APPDATA%\cfw-code\backups\auth.json.<yyyyMMddHHmmss>.bak`, the `opencode` entry is removed, and the file is rewritten. Statuses: `removed`, `no-entry`, `absent`, `failed`.
-- `opencode.db` (`%USERPROFILE%\.local\share\opencode\opencode.db`): if it exists, a temporary Python script using the standard library `sqlite3`:
+- `auth.json` (under the engine home): if it exists and contains an `opencode` entry, it is backed up under the cfw data directory, the entry is removed, and the file is rewritten. Statuses: `removed`, `no-entry`, `absent`, `failed`.
+- `opencode.db` (under the engine home): if it exists, a temporary Python script using the standard library `sqlite3`:
   - selects rows from `credential` where `integration_id = 'opencode'`, from `account` where `url LIKE '%opencode.ai%'`, and from `control_account` where `url LIKE '%opencode.ai%'`;
-  - if any rows are found, writes `free-identity-<unix>.json` to `%APPDATA%\cfw-code\backups\`, deletes those rows, sets `account_state.active_account_id = NULL` and `account_state.active_org_id = NULL`, commits, and runs `PRAGMA wal_checkpoint(TRUNCATE)`;
+  - if any rows are found, writes `free-identity-<unix>.json` to the cfw data directory's `backups` folder, deletes those rows, sets `account_state.active_account_id = NULL` and `account_state.active_org_id = NULL`, commits, and runs `PRAGMA wal_checkpoint(TRUNCATE)`;
   - prints a JSON summary (`credentials`, `accounts`, `control_accounts`, `backed_up`, `backup`) that `cfw` parses. Statuses: `purged`, `no-rows`, `absent`, `no-python`, `failed`.
 - Missing files are skipped with an info step, not an error.
 - If Python is missing while `opencode.db` exists, the DB purge is skipped with a warning. `auth.json` is still purged, but the command exits 1 because the purge is incomplete.
@@ -264,27 +244,27 @@ unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 
 | Path | Contents |
 | --- | --- |
-| `%APPDATA%\cfw-code\egress.json` | Prefs JSON written by `enable` and `disable`, for example `{ "enabled": true, "port": 40000 }`. Defaults are `enabled: false` and `port: 40000`. Unknown extra keys already in the file are preserved. |
-| `%APPDATA%\cfw-code\backups\` | Timestamped backups: `auth.json.<yyyyMMddHHmmss>.bak` and `free-identity-<unix>.json`. |
-| `%USERPROFILE%\.local\share\opencode\auth.json` | OpenCode auth file. The `opencode` entry is removed during the free identity purge. |
-| `%USERPROFILE%\.local\share\opencode\opencode.db` | OpenCode SQLite database. Free identity rows are removed during the purge. |
+| Windows: `%APPDATA%\cfw-code\egress.json`; Linux/macOS: `${XDG_CONFIG_HOME:-~/.config}/cfw-code/egress.json` | Prefs JSON written by `enable` and `disable`, for example `{ "enabled": true, "port": 40000 }`. Defaults are `enabled: false` and `port: 40000`. Unknown extra keys already in the file are preserved. |
+| cfw data directory's `backups/` folder | Timestamped backups: `auth.json.<yyyyMMddHHmmss>.bak` and `free-identity-<unix>.json`. |
+| Engine home's `auth.json` | OpenCode auth file. The `opencode` entry is removed during the free identity purge. |
+| Engine home's `opencode.db` | OpenCode SQLite database. Free identity rows are removed during the purge. |
 
-> **Warning:** backups in `%APPDATA%\cfw-code\backups\` contain credential material (tokens) in plain JSON, and `auth.json` itself holds credentials. Keep these files private, do not share them, and never commit them to a repository.
+> **Warning:** backups contain credential material (tokens) in plain JSON, and `auth.json` itself holds credentials. Keep these files private, do not share them, and never commit them to a repository.
 
 **Environment overrides**
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `CFW_WARP_CLI` | auto-detected | Explicit path to `warp-cli.exe`, or a command name. When set, auto-detection is skipped; if it cannot be resolved, `cfw` treats WARP as missing. |
-| `CFW_DATA_DIR` | `%APPDATA%\cfw-code` | Alternate folder for `egress.json` and `backups\`. |
-| `CFW_ENGINE_HOME` | `%USERPROFILE%\.local\share\opencode` | Alternate engine home containing `auth.json` and `opencode.db`. |
+| `CFW_WARP_CLI` | auto-detected | Explicit path to `warp-cli` (or `warp-cli.exe` on Windows), or a command name. When set, auto-detection is skipped; if it cannot be resolved, `cfw` treats WARP as missing. |
+| `CFW_DATA_DIR` | Windows: `%APPDATA%\cfw-code`; Linux/macOS: `${XDG_CONFIG_HOME:-~/.config}/cfw-code` | Alternate folder for `egress.json` and `backups/`. |
+| `CFW_ENGINE_HOME` | Windows: `~/.local/share/opencode`; Linux/macOS: `${XDG_DATA_HOME:-~/.local/share}/opencode` | Alternate engine home containing `auth.json` and `opencode.db`. |
 
 ## How it works
 
-1. **Resolve `warp-cli`:** `CFW_WARP_CLI` if set, otherwise the three WARP install folders, `warp-cli.exe` / `warp-cli` on `PATH`, then `where.exe warp-cli`.
+1. **Resolve `warp-cli`:** `CFW_WARP_CLI` if set, otherwise common WARP install folders for the operating system, then `warp-cli` on `PATH` (and `where.exe` on Windows).
 2. **Read state:** run `warp-cli --version` and `warp-cli status`. The state word is mapped to `Connected`, `Disconnected`, `Connecting`, `Disconnecting`, `Not registered`, or `Unknown`. `status` checks whether `127.0.0.1:<port>` accepts TCP connections.
 3. **Proxy setup (`enable` and `rotate`):** check registration with `warp-cli registration show`, create one with `warp-cli registration new` when missing, run `warp-cli mode proxy`, `warp-cli proxy port 40000`, and `warp-cli connect`, then wait for WARP to report `Connected` and for the local listener to accept connections.
-4. **Egress probe:** run `curl.exe -s --max-time 8 --connect-timeout 3 --socks5-hostname 127.0.0.1:<port> https://cloudflare.com/cdn-cgi/trace` and parse `ip=` and `warp=` from the response.
+4. **Egress probe:** run `curl` (or `curl.exe` on Windows) with `-s --max-time 8 --connect-timeout 3 --socks5-hostname 127.0.0.1:<port> https://cloudflare.com/cdn-cgi/trace` and parse `ip=` and `warp=` from the response.
 5. **Rotation:** loop `disconnect`, `registration delete`, `registration new`, proxy setup, and probe until the IP changes or 3 attempts are used.
 6. **Identity purge:** `auth.json` is backed up and edited in place; `opencode.db` is backed up and cleaned by a temporary Python script using the standard library `sqlite3`. The temporary script is deleted afterwards.
 
@@ -292,23 +272,23 @@ unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `Cloudflare WARP not found` box, exit 1 | `warp-cli` was not found in the standard WARP folders, on `PATH`, or via `where.exe`, or `CFW_WARP_CLI` does not resolve. | Install Cloudflare WARP (`winget install --id Cloudflare.Warp -e` or `https://1.1.1.1/`), then re-run `cfw status`. If WARP lives in a custom folder, point `CFW_WARP_CLI` at `warp-cli.exe`. |
+| `Cloudflare WARP not found` box, exit 1 | `warp-cli` was not found in the standard WARP folders, on `PATH`, or via the Windows lookup, or `CFW_WARP_CLI` does not resolve. | Install Cloudflare WARP for your operating system, then re-run `cfw status`. On Windows, use `winget install --id Cloudflare.Warp -e` or `https://1.1.1.1/`. If WARP lives in a custom folder, point `CFW_WARP_CLI` at its executable. |
 | `rotation refused` box, exit 1 | `warp-cli registration show` mentions `managed`, `mdm`, or `organization`. | `cfw rotate` only rotates personal / free registrations. Run `warp-cli registration show` to confirm, and rotate through your organization's process instead. |
 | `Proxy listener is not up on 127.0.0.1:40000` warning after `enable`, or `listener ○ not listening` in `status` | WARP reported `Connected` but the local SOCKS5 listener did not open within 8 s, or another process owns the port. | Check `warp-cli status`. Re-run `cfw enable` (it re-applies `mode proxy`, `proxy port 40000`, `connect`, and waits for the listener). Make sure nothing else is bound to port `40000`. |
 | Engine still connects directly | `cfw enable` only saves prefs and prints exports; it does not change environment variables or restart the engine. | Apply the `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` exports in the shell that starts the engine, then restart the engine manually. Use `cfw disable` and the unset snippets to return to a direct connection. |
-| `Egress probe failed` or `curl.exe not found; egress probe skipped` | `curl.exe` is missing, or the probe through the local proxy timed out or returned no `ip=` line. | Confirm `curl.exe` is on `PATH` or at `%SystemRoot%\System32\curl.exe`. Test manually: `curl.exe -s --max-time 8 --socks5-hostname 127.0.0.1:40000 https://cloudflare.com/cdn-cgi/trace`. |
-| `opencode.db: purge skipped, Python not found`, exit 1 | `opencode.db` exists but no `python.exe`, `python3.exe`, or `py.exe` was found (Windows Store `WindowsApps` aliases are ignored). | Install Python or put one of those executables on `PATH`. `cfw` also scans `%LOCALAPPDATA%\Programs\Python\Python*`, `%ProgramFiles%\Python*`, and `C:\Python*`. `auth.json` was still backed up and cleaned; re-run `cfw clear-identity` after installing Python. |
+| `Egress probe failed` or curl not found | `curl` is missing, or the probe through the local proxy timed out or returned no `ip=` line. | Confirm `curl` (or `curl.exe` on Windows) is on `PATH`. Test manually: `curl -s --max-time 8 --socks5-hostname 127.0.0.1:40000 https://cloudflare.com/cdn-cgi/trace`. |
+| `opencode.db: purge skipped, Python not found`, exit 1 | `opencode.db` exists but no Python executable was found. | Install Python 3 or put `python3`, `python`, or `py` on `PATH`. `auth.json` was still backed up and cleaned; re-run `cfw clear-identity` after installing Python. |
 | `rotation failed` box, exit 1 | All 3 attempts failed, the probe failed, or every attempt returned the same egress IP. | Run `cfw status` and confirm WARP is `Connected` and the listener is up, then retry `cfw rotate`. The free identity purge still ran; the result box shows whether it succeeded. |
 | Port 40000 busy | Another process is bound to `127.0.0.1:40000`, so WARP cannot use it or `cfw` probes the wrong listener. | Find the owner with `netstat -ano | findstr :40000`, stop that process, then re-run `cfw enable` or `cfw rotate`. `enable` and `rotate` always use port `40000`; `status` uses the port from prefs (default `40000`). |
 
 ## Privacy and notes
 
-- `cfw` runs entirely on your Windows machine. It has no telemetry and never uploads files.
-- The only network call made by `cfw` is the `curl.exe` egress probe to `https://cloudflare.com/cdn-cgi/trace` through the local WARP SOCKS5 proxy (`127.0.0.1:40000`). WARP itself connects to Cloudflare as it normally does.
-- `cfw` modifies `auth.json` and `opencode.db` only during `rotate` and `clear-identity`. Whenever it changes those files, it writes a backup to `%APPDATA%\cfw-code\backups\` first.
+- `cfw` runs entirely on your computer. It has no telemetry and never uploads files.
+- The only network call made by `cfw` is the `curl` (or `curl.exe` on Windows) egress probe to `https://cloudflare.com/cdn-cgi/trace` through the local WARP SOCKS5 proxy (`127.0.0.1:40000`). WARP itself connects to Cloudflare as it normally does.
+- `cfw` modifies `auth.json` and `opencode.db` only during `rotate` and `clear-identity`. Whenever it changes those files, it writes a backup to the cfw data directory's `backups/` folder first.
 - `cfw` does not install WARP and does not request elevation beyond whatever `warp-cli` itself requires.
 - Manual only: no watcher, no scheduled task, no auto-rotate, and no shell profile hook. `enable` does not modify environment variables or restart your engine; it prints the exports to apply yourself.
-- Backups contain tokens in plain JSON. Keep `%APPDATA%\cfw-code\backups\` private and never commit it; `.gitignore` ignores `*.bak` and `backups/`.
+- Backups contain tokens in plain JSON. Keep the cfw data directory's `backups/` folder private and never commit it; `.gitignore` ignores `*.bak` and `backups/`.
 
 ## Repository structure
 
@@ -326,13 +306,13 @@ cfw-cli/
 | File | Purpose |
 | --- | --- |
 | `cfw.ps1` | Main CLI: `status`, `enable`, `disable`, `rotate`, `clear-identity`, and help. |
-| `cfw-install.ps1` | Idempotent installer for the `%USERPROFILE%\.local\bin` shims and user `PATH` entry. |
+| `cfw-install.ps1` | Idempotent installer for the `~/.local/bin` shims and platform PATH setup. |
 | `README.md` | This documentation. |
 | `LICENSE` | MIT license text. |
 | `.gitignore` | Ignores generated and runtime artifacts: `*.bak`, `*.tmp`, `*.log`, `backups/`, `__pycache__/`, `.DS_Store`, `Thumbs.db`. |
 | `assets/demo.svg` | Illustrative terminal screenshot used in this README. |
 
-The shims `%USERPROFILE%\.local\bin\cfw.cmd` and `%USERPROFILE%\.local\bin\cfw` are generated by `cfw-install.ps1`; they are not part of this repository. They contain the absolute path to `cfw.ps1`, so re-run the installer after moving the folder.
+The `~/.local/bin/cfw` shim is generated on all platforms, and `~/.local/bin/cfw.cmd` is generated on Windows. They are not part of this repository. The shims contain the absolute path to `cfw.ps1`, so re-run the installer after moving the folder.
 
 ## License
 

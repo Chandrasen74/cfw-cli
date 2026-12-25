@@ -2,7 +2,7 @@
 .SYNOPSIS
     cfw - cfw Code Egress CLI.
 .DESCRIPTION
-    Manual egress control for Cloudflare WARP + OpenCode on Windows.
+    Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macOS.
     Commands: status, enable, disable, rotate, clear-identity, help.
 .NOTES
     Manual only: no auto-rotate, no shell profile hook, no WARP installation.
@@ -12,10 +12,16 @@
 
 $ErrorActionPreference = 'Stop'
 
-try {
-    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-    $OutputEncoding = [Console]::OutputEncoding
-} catch { }
+if (-not ($IsLinux -or $IsMacOS)) {
+    try {
+        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+        $OutputEncoding = [Console]::OutputEncoding
+    } catch { }
+}
+
+$script:OnWindows = -not ($IsLinux -or $IsMacOS)
+$script:OnLinux = [bool]$IsLinux
+$script:OnMac = [bool]$IsMacOS
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -23,16 +29,24 @@ try {
 
 if ($env:CFW_DATA_DIR) {
     $DataDir = $env:CFW_DATA_DIR
-} else {
+} elseif ($script:OnWindows) {
     $DataDir = Join-Path $env:APPDATA 'cfw-code'
+} elseif ($env:XDG_CONFIG_HOME) {
+    $DataDir = Join-Path $env:XDG_CONFIG_HOME 'cfw-code'
+} else {
+    $DataDir = Join-Path $HOME '.config/cfw-code'
 }
 $PrefsFile = Join-Path $DataDir 'egress.json'
 $BackupDir = Join-Path $DataDir 'backups'
 
 if ($env:CFW_ENGINE_HOME) {
     $EngineHome = $env:CFW_ENGINE_HOME
-} else {
+} elseif ($script:OnWindows) {
     $EngineHome = Join-Path $HOME '.local\share\opencode'
+} elseif ($env:XDG_DATA_HOME) {
+    $EngineHome = Join-Path $env:XDG_DATA_HOME 'opencode'
+} else {
+    $EngineHome = Join-Path $HOME '.local/share/opencode'
 }
 $AuthFile = Join-Path $EngineHome 'auth.json'
 $DbFile = Join-Path $EngineHome 'opencode.db'
@@ -273,16 +287,19 @@ function Format-CompactPath {
     param([string]$Path)
     if (-not $Path) { return '' }
     $p = $Path
-    $prefixes = @(
-        @{ Root = $env:ProgramFiles; Token = '%ProgramFiles%' },
-        @{ Root = ${env:ProgramFiles(x86)}; Token = '%ProgramFiles(x86)%' },
-        @{ Root = $env:LOCALAPPDATA; Token = '%LOCALAPPDATA%' },
-        @{ Root = $env:APPDATA; Token = '%APPDATA%' },
-        @{ Root = $HOME; Token = '~' }
-    )
+    $prefixes = @()
+    if ($script:OnWindows) {
+        $prefixes += @{ Root = $env:ProgramFiles; Token = '%ProgramFiles%' }
+        $prefixes += @{ Root = ${env:ProgramFiles(x86)}; Token = '%ProgramFiles(x86)%' }
+        $prefixes += @{ Root = $env:LOCALAPPDATA; Token = '%LOCALAPPDATA%' }
+        $prefixes += @{ Root = $env:APPDATA; Token = '%APPDATA%' }
+    }
+    $prefixes += @{ Root = $HOME; Token = '~' }
+    $comparison = [System.StringComparison]::Ordinal
+    if ($script:OnWindows) { $comparison = [System.StringComparison]::OrdinalIgnoreCase }
     foreach ($item in $prefixes) {
         $root = $item.Root
-        if ($root -and $p.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if ($root -and $p.StartsWith($root, $comparison)) {
             $rest = $p.Substring($root.Length)
             if ($rest -eq '') { return $item.Token }
             if ($rest.StartsWith('\') -or $rest.StartsWith('/')) { return ($item.Token + $rest) }
@@ -550,58 +567,85 @@ function Resolve-WarpCli {
         return $null
     }
     $searchPaths = @()
-    if ($env:ProgramFiles) { $searchPaths += (Join-Path $env:ProgramFiles 'Cloudflare\Cloudflare WARP\warp-cli.exe') }
-    if (${env:ProgramFiles(x86)}) { $searchPaths += (Join-Path ${env:ProgramFiles(x86)} 'Cloudflare\Cloudflare WARP\warp-cli.exe') }
-    if ($env:LOCALAPPDATA) { $searchPaths += (Join-Path $env:LOCALAPPDATA 'Cloudflare\Cloudflare WARP\warp-cli.exe') }
+    if ($script:OnWindows) {
+        if ($env:ProgramFiles) { $searchPaths += (Join-Path $env:ProgramFiles 'Cloudflare\Cloudflare WARP\warp-cli.exe') }
+        if (${env:ProgramFiles(x86)}) { $searchPaths += (Join-Path ${env:ProgramFiles(x86)} 'Cloudflare\Cloudflare WARP\warp-cli.exe') }
+        if ($env:LOCALAPPDATA) { $searchPaths += (Join-Path $env:LOCALAPPDATA 'Cloudflare\Cloudflare WARP\warp-cli.exe') }
+    } else {
+        $searchPaths += @('/usr/bin/warp-cli', '/usr/local/bin/warp-cli', '/opt/homebrew/bin/warp-cli', '/opt/local/bin/warp-cli')
+        if ($script:OnMac) { $searchPaths += '/Applications/Cloudflare WARP.app/Contents/Resources/warp-cli' }
+    }
     foreach ($p in $searchPaths) {
         if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) { return $p }
     }
-    $cmd = Get-Command 'warp-cli.exe' -ErrorAction SilentlyContinue
-    if (-not $cmd) { $cmd = Get-Command 'warp-cli' -ErrorAction SilentlyContinue }
-    if ($cmd -and $cmd.Source) { return $cmd.Source }
-    try {
-        $where = (& where.exe warp-cli 2>$null | Select-Object -First 1)
-        if ($where -and (Test-Path -LiteralPath $where -PathType Leaf)) { return $where }
-    } catch { }
+    foreach ($name in @('warp-cli.exe', 'warp-cli')) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source) { return $cmd.Source }
+    }
+    if ($script:OnWindows) {
+        try {
+            $where = (& where.exe warp-cli 2>$null | Select-Object -First 1)
+            if ($where -and (Test-Path -LiteralPath $where -PathType Leaf)) { return $where }
+        } catch { }
+    }
     return $null
 }
 
 function Resolve-Curl {
-    $cmd = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
-    if ($cmd -and $cmd.Source) { return $cmd.Source }
-    if ($env:SystemRoot) {
-        $sys = Join-Path $env:SystemRoot 'System32\curl.exe'
-        if (Test-Path -LiteralPath $sys -PathType Leaf) { return $sys }
+    if ($script:OnWindows) {
+        $cmd = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source) { return $cmd.Source }
+        if ($env:SystemRoot) {
+            $sys = Join-Path $env:SystemRoot 'System32\curl.exe'
+            if (Test-Path -LiteralPath $sys -PathType Leaf) { return $sys }
+        }
+    } else {
+        $cmd = Get-Command 'curl' -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source) { return $cmd.Source }
+        foreach ($path in @('/usr/bin/curl', '/usr/local/bin/curl')) {
+            if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+        }
     }
     return $null
 }
 
 function Find-Python {
-    foreach ($name in @('python.exe', 'python3.exe', 'py.exe')) {
+    if ($script:OnWindows) {
+        $names = @('python3.exe', 'python.exe', 'py.exe')
+    } else {
+        $names = @('python3', 'python', 'py')
+    }
+    foreach ($name in $names) {
         $cmd = Get-Command $name -ErrorAction SilentlyContinue
-        if ($cmd -and $cmd.Source -and ($cmd.Source -notmatch 'WindowsApps')) {
+        if ($cmd -and $cmd.Source -and (-not $script:OnWindows -or $cmd.Source -notmatch 'WindowsApps')) {
             return $cmd.Source
         }
     }
-    $roots = @()
-    if ($env:LOCALAPPDATA) { $roots += (Join-Path $env:LOCALAPPDATA 'Programs\Python') }
-    if ($env:ProgramFiles) { $roots += $env:ProgramFiles }
-    $roots += 'C:\'
     $candidates = @()
-    foreach ($root in $roots) {
-        if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
-        $dirs = @(Get-ChildItem -LiteralPath $root -Directory -Filter 'Python*' -ErrorAction SilentlyContinue)
-        foreach ($dir in $dirs) {
-            $exe = Join-Path $dir.FullName 'python.exe'
-            if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
-            $version = 0
-            if ($dir.Name -match '^Python(\d+)') { $version = [int]$Matches[1] }
-            $candidates += [pscustomobject]@{ Path = $exe; Version = $version }
+    if ($script:OnWindows) {
+        $roots = @()
+        if ($env:LOCALAPPDATA) { $roots += (Join-Path $env:LOCALAPPDATA 'Programs\Python') }
+        if ($env:ProgramFiles) { $roots += $env:ProgramFiles }
+        $roots += 'C:\'
+        foreach ($root in $roots) {
+            if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+            $dirs = @(Get-ChildItem -LiteralPath $root -Directory -Filter 'Python*' -ErrorAction SilentlyContinue)
+            foreach ($dir in $dirs) {
+                $exe = Join-Path $dir.FullName 'python.exe'
+                if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+                $version = 0
+                if ($dir.Name -match '^Python(\d+)') { $version = [int]$Matches[1] }
+                $candidates += [pscustomobject]@{ Path = $exe; Version = $version }
+            }
         }
-    }
-    if ($candidates.Count -gt 0) {
-        $best = @($candidates | Sort-Object -Property Version -Descending | Select-Object -First 1)
-        if ($best.Count -gt 0) { return $best[0].Path }
+        if ($candidates.Count -gt 0) {
+            $best = @($candidates | Sort-Object -Property Version -Descending | Select-Object -First 1)
+            if ($best.Count -gt 0) { return $best[0].Path }
+        }
+    } else {
+        foreach ($path in @('/usr/bin/python3', '/usr/local/bin/python3', '/opt/homebrew/bin/python3', '/opt/local/bin/python3', (Join-Path $HOME '.local/bin/python3'))) {
+            if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+        }
     }
     return $null
 }
@@ -907,7 +951,7 @@ print(json.dumps({
     "backup": backup_name,
 }))
 '@
-            $tmpPy = Join-Path $env:TEMP ('CFW_purge_{0}.py' -f [Guid]::NewGuid().ToString('N'))
+            $tmpPy = Join-Path ([System.IO.Path]::GetTempPath()) ('CFW_purge_{0}.py' -f [Guid]::NewGuid().ToString('N'))
             try {
                 Set-Content -LiteralPath $tmpPy -Value $py -Encoding ASCII
                 $res = Invoke-ProcessWithSpinner -FilePath $python -Arguments @($tmpPy, $DbFile, $BackupDir) -Label 'Purging free identity rows from opencode.db' -DoneLabel 'opencode.db purge' -TimeoutSec 60 -Silent
