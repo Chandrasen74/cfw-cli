@@ -1,17 +1,9 @@
----
-title: "Q&A: "
-labels: ["question"]
----
+## What I built / set up
 
-### cfw version and OS
-<!-- e.g. v1.2.0, Windows 11, PowerShell 7.4 -->
+## OS and PowerShell version
+<!-- e.g. Windows 11, pwsh 7.4 -->
 
-### Mode
-status / enable / disable / rotate / clear-identity
+## Screenshots
 
-### What happened
-
-### What you tried
-
-### Logs or output (optional)
+## Tips for others
 Remove tokens, keys, and personal data before posting.

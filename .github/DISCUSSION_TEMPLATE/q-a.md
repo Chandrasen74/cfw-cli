@@ -1,15 +1,17 @@
 ---
-title: "Idea: "
-labels: ["enhancement"]
+title: "Q&A: "
+labels: ["question"]
 ---
 
-### Summary
-What should cfw do?
+### cfw version and OS
+<!-- e.g. v1.2.0, Windows 11, PowerShell 7.4 -->
 
-### Use case
-What are you trying to do, and why does it matter?
+### Mode
+status / enable / disable / rotate / clear-identity
 
-### Platform
-Windows, Linux, macOS, or all?
+### What happened
 
-### Alternatives considered
+### What you tried
+
+### Logs or output (optional)
+Remove tokens, keys, and personal data before posting.

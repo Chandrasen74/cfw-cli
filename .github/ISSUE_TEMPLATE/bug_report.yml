@@ -1,24 +1,36 @@
-# Third Party Notices
-
-cfw is a PowerShell script. It does not bundle third-party libraries, but it depends on and interacts with the following external tools and services at runtime. Their licenses and terms are governed by their own projects.
-
-## External tools
-
-| Tool | Used for | License / terms |
-| --- | --- | --- |
-| Cloudflare WARP (`warp-cli`) | Connect, disconnect, register, and rotate the WARP identity | Cloudflare WARP client terms (proprietary). Install via winget, Homebrew, or your Linux package manager. |
-| OpenCode (`opencode.db`, `auth.json`) | Free-identity purge in `rotate` and `clear-identity` | OpenCode's own license. cfw only reads and writes the documented SQLite schema and JSON keys. |
-| PowerShell 7+ (`pwsh`) | Runtime on Linux and macOS | MIT License (PowerShell project). |
-| Windows PowerShell 5.1 | Runtime on Windows | Part of Windows. |
-| curl | Egress IP probe through the local WARP proxy | curl license (MIT/X derivate). Standard on Linux/macOS; resolved from PATH or `%SystemRoot%\System32\curl.exe` on Windows. |
-| Python 3 (optional) | Purging rows from `opencode.db` | PSF License. Only required when `opencode.db` exists. |
-
-## Services
-
-- `https://cloudflare.com/cdn-cgi/trace` is probed through the local WARP proxy to verify the egress IP. Cloudflare's terms apply.
-- The optional WARP install commands download WARP from Cloudflare's package repositories (winget, Homebrew, apt, dnf, pacman).
-
-## Notes
-
-- cfw does not redistribute any of the above. It shells out to them at runtime.
-- No model weights, SDKs, or vendored code are included in this repository.
+name: Bug report
+description: Report a problem with cfw
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to report an issue.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can we reproduce the issue?
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, PowerShell version, cfw version, WARP version.
+      placeholder: "Windows 11, pwsh 7.4, cfw v1.2.0"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or output
+      description: Relevant output (remove sensitive data).
+      render: text

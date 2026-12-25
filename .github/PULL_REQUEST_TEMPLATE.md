@@ -1,35 +1,27 @@
-name: Feature request
-description: Suggest an idea or improvement
-labels: ["enhancement"]
-body:
-  - type: markdown
-    attributes:
-      value: Thanks for taking the time to suggest an improvement.
-  - type: textarea
-    id: problem
-    attributes:
-      label: Problem or use case
-      description: What problem would this solve?
-    validations:
-      required: true
-  - type: textarea
-    id: proposal
-    attributes:
-      label: Proposed solution
-      description: What would you like to happen?
-    validations:
-      required: true
-  - type: textarea
-    id: context
-    attributes:
-      label: Additional context
-      description: Alternatives considered, related issues, or examples.
-  - type: dropdown
-    id: platform
-    attributes:
-      label: Platform
-      options:
-        - Windows
-        - Linux
-        - macOS
-        - All
+## Summary
+
+Describe what this PR changes and why.
+
+## Type of change
+
+- [ ] Bug fix
+- [ ] Feature
+- [ ] Documentation
+- [ ] Refactor / hygiene
+- [ ] Build / CI
+
+## Testing
+
+- [ ] `powershell.exe -NoProfile -ExecutionPolicy Bypass -File cfw.ps1 --help` (exit 0)
+- [ ] `powershell.exe -NoProfile -ExecutionPolicy Bypass -File cfw.ps1 status` (exit 0, read-only)
+- [ ] Parse check with `[System.Management.Automation.Language.Parser]::ParseFile` (0 errors)
+- [ ] Manually tested on the target OS (describe)
+- [ ] Did not run `enable`, `disable`, `rotate`, or `clear-identity` against a real profile, or documented that you did
+
+## Checklist
+
+- [ ] Changes are scoped and explained
+- [ ] Docs/README updated if behavior or setup changed
+- [ ] No secrets, API keys, tokens, or personal data committed
+- [ ] No em dashes in outgoing text
+- [ ] Scripts remain UTF-8 with BOM and CRLF
