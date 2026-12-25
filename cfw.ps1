@@ -39,7 +39,7 @@ if ($env:CFW_DATA_DIR) {
 $PrefsFile = Join-Path $DataDir 'egress.json'
 $BackupDir = Join-Path $DataDir 'backups'
 $ConfigFile = Join-Path $DataDir 'config.json'
-$script:Version = '1.3.0'
+$script:Version = '1.3.1'
 $script:Config = [ordered]@{
     port = 40000
     probeUrl = 'https://cloudflare.com/cdn-cgi/trace'
@@ -609,6 +609,16 @@ function Resolve-WarpCli {
             $where = (& where.exe warp-cli 2>$null | Select-Object -First 1)
             if ($where -and (Test-Path -LiteralPath $where -PathType Leaf)) { return $where }
         } catch { }
+    }
+    return $null
+}
+
+function Resolve-OpenCode {
+    foreach ($name in @('opencode', 'opencode.exe', 'opencode.cmd', 'opencode.ps1')) {
+        $command = Get-Command -Name $name -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $command) { continue }
+        if ($command.Path) { return $command.Path }
+        if ($command.Source) { return $command.Source }
     }
     return $null
 }
@@ -1187,6 +1197,89 @@ function Invoke-WarpInstallPrompt {
     }
 }
 
+function Invoke-OpenCodeInstallPrompt {
+    if (-not (Test-InteractiveOutput)) {
+        Write-Host 'OpenCode not found. Install with: npm install -g opencode-ai' -ForegroundColor 'Yellow'
+        Write-Host '  macOS/Linux alternative: curl -fsSL https://opencode.ai/install | bash' -ForegroundColor 'DarkGray'
+        return $false
+    }
+
+    $rows = @(
+        ''
+        @{ Text = '  npm install -g opencode-ai'; Color = 'Cyan' }
+        @{ Text = '  macOS/Linux: curl -fsSL https://opencode.ai/install | bash'; Color = 'Cyan' }
+        @{ Text = '  GitHub: https://github.com/anomalyco/opencode/releases'; Color = 'Cyan' }
+        ''
+    )
+    Write-Box -Title 'OpenCode not found' -BorderColor 'Yellow' -TitleColor 'Yellow' -Rows $rows
+    try {
+        $answer = Read-Host 'Install OpenCode now? [y/N]'
+    } catch {
+        Write-Host ('Could not read install choice: ' + $_.Exception.Message) -ForegroundColor 'Red'
+        return $false
+    }
+    if ($answer -notmatch '^(?i)y$') {
+        Write-Host 'OpenCode not installed; skipping.' -ForegroundColor 'Yellow'
+        return $false
+    }
+
+    # Determine install method per OS
+    $npm = Get-Command -Name 'npm' -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+    $brew = Get-Command -Name 'brew' -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+    $winget = Get-Command -Name 'winget' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+
+    if ($script:OnMac -and $brew) {
+        try {
+            $installResult = Invoke-ProcessWithSpinner -FilePath $brew.Source -Arguments @('install', 'anomalyco/tap/opencode') -Label 'Installing OpenCode' -DoneLabel 'OpenCode installer completed' -TimeoutSec 300
+            if ($installResult.ExitCode -ne 0) {
+                $errorText = [string]$installResult.Output
+                if (-not $errorText) { $errorText = 'brew exited with code {0}.' -f $installResult.ExitCode }
+                Write-Step -Kind 'fail' -Text 'OpenCode installation failed' -Detail $errorText
+                return $false
+            }
+            if (Resolve-OpenCode) { return $true }
+            Write-Step -Kind 'fail' -Text 'OpenCode still not found after installation'
+            return $false
+        } catch {
+            Write-Step -Kind 'fail' -Text 'OpenCode installation failed' -Detail $_.Exception.Message
+            return $false
+        }
+    }
+
+    if ($npm) {
+        try {
+            if ($script:OnWindows) {
+                $commandProcessor = $env:ComSpec
+                if (-not $commandProcessor) { $commandProcessor = 'cmd.exe' }
+                $installResult = Invoke-ProcessWithSpinner -FilePath $commandProcessor -Arguments @('/d', '/s', '/c', 'npm install -g opencode-ai') -Label 'Installing OpenCode' -DoneLabel 'OpenCode installer completed' -TimeoutSec 300
+            } else {
+                $npmPath = $npm.Path
+                if (-not $npmPath) { $npmPath = $npm.Source }
+                $installResult = Invoke-ProcessWithSpinner -FilePath $npmPath -Arguments @('install', '-g', 'opencode-ai') -Label 'Installing OpenCode' -DoneLabel 'OpenCode installer completed' -TimeoutSec 300
+            }
+            if ($installResult.ExitCode -ne 0) {
+                $errorText = [string]$installResult.Output
+                if (-not $errorText) { $errorText = 'npm exited with code {0}.' -f $installResult.ExitCode }
+                Write-Step -Kind 'fail' -Text 'OpenCode installation failed' -Detail $errorText
+                return $false
+            }
+            if (Resolve-OpenCode) { return $true }
+            Write-Step -Kind 'fail' -Text 'OpenCode still not found after installation'
+            return $false
+        } catch {
+            Write-Step -Kind 'fail' -Text 'OpenCode installation failed' -Detail $_.Exception.Message
+            return $false
+        }
+    }
+
+    # No installer available
+    Write-Host 'No supported package manager found (npm, brew).' -ForegroundColor 'Yellow'
+    Write-Host 'Install OpenCode manually:' -ForegroundColor 'Yellow'
+    Write-Host '  npm install -g opencode-ai' -ForegroundColor 'Cyan'
+    Write-Host '  macOS/Linux: curl -fsSL https://opencode.ai/install | bash' -ForegroundColor 'Cyan'
+    Write-Host '  Download: https://github.com/anomalyco/opencode/releases' -ForegroundColor 'Cyan'
+    return $false
+}
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
@@ -1301,6 +1394,10 @@ function Invoke-Status {
         $rows.Add((New-KeyValueRow -Label 'engine DB' -Value @(@{ Text = 'opencode.db not found'; Color = 'Yellow' })))
     }
     $rows.Add((New-KeyValueRow -Label 'engine home' -Value (Format-CompactPath $EngineHome)))
+    $openCode = Resolve-OpenCode
+    $openCodeStatus = 'not found'
+    if ($openCode) { $openCodeStatus = Format-CompactPath $openCode }
+    $rows.Add((New-KeyValueRow -Label 'OpenCode' -Value $openCodeStatus))
     $backupCount = 0
     if (Test-Path -LiteralPath $BackupDir) {
         try { $backupCount = @(Get-ChildItem -LiteralPath $BackupDir -Force -ErrorAction SilentlyContinue).Count } catch { $backupCount = 0 }
@@ -1443,6 +1540,11 @@ function Invoke-Disable {
 
 function Invoke-Rotate {
     Write-CommandHeader -Name 'rotate' -Subtitle 'Rotate WARP identity, then purge the free OpenCode identity'
+    $openCode = Resolve-OpenCode
+    if (-not $openCode -and -not (Test-Path -LiteralPath $EngineHome -PathType Container)) {
+        if (Invoke-OpenCodeInstallPrompt) { $openCode = Resolve-OpenCode }
+        if (-not $openCode) { Write-Step -Kind 'warn' -Text 'OpenCode not available; identity purge will skip missing engine files' }
+    }
     $warp = Resolve-WarpCli
     if (-not $warp) {
         if (Invoke-WarpInstallPrompt) { $warp = Resolve-WarpCli } else { return 1 }
@@ -1613,6 +1715,11 @@ function Invoke-Rotate {
 
 function Invoke-ClearIdentity {
     Write-CommandHeader -Name 'clear-identity' -Subtitle 'Purge the free OpenCode identity (auth.json + opencode.db)'
+    $openCode = Resolve-OpenCode
+    if (-not $openCode -and -not (Test-Path -LiteralPath $EngineHome -PathType Container)) {
+        if (Invoke-OpenCodeInstallPrompt) { $openCode = Resolve-OpenCode }
+        if (-not $openCode) { Write-Step -Kind 'warn' -Text 'OpenCode not available; identity purge will skip missing engine files' }
+    }
     $purge = Invoke-FreeIdentityPurge
     Write-PurgeSteps -Purge $purge -Indent 2
     $ok = Test-PurgeSuccess -Purge $purge
@@ -1647,7 +1754,7 @@ function Get-CfwVersion {
         $versionText = (Get-Content -LiteralPath $versionFile -Raw).Trim()
         if ($versionText) { return $versionText }
     }
-    return '1.3.0-dev'
+    return '1.3.1-dev'
 }
 
 function Get-ConfigDefaults {
@@ -1753,6 +1860,19 @@ function Invoke-CfwDoctor {
     } else {
         Write-Step -Kind 'fail' -Text 'WARP CLI not found'
         $failureCount++
+    }
+    $openCode = Resolve-OpenCode
+    if ($openCode) {
+        $openCodeVersion = 'unknown'
+        try {
+            $openCodeVersionOutput = @(& $openCode --version 2>&1)
+            if ($openCodeVersionOutput.Count -gt 0) { $openCodeVersion = Get-BriefText -Text ($openCodeVersionOutput -join "`n") -MaxLength 60 }
+        } catch { }
+        Write-Step -Kind 'ok' -Text 'OpenCode installed' -Detail ('{0} · {1}' -f (Format-CompactPath $openCode), $openCodeVersion)
+        $okCount++
+    } else {
+        Write-Step -Kind 'warn' -Text 'OpenCode not found'
+        $warningCount++
     }
     if ($PSVersionTable.PSVersion.Major -ge 7) {
         Write-Step -Kind 'ok' -Text ('PowerShell {0} on {1}' -f $PSVersionTable.PSVersion, (Get-CfwPlatformName))
@@ -2011,7 +2131,8 @@ function Show-Help {
     Write-Host '    cfw config --init' -ForegroundColor 'White'
     Write-Host ''
     Write-SectionLabel 'Notes'
-    Write-Host '    Manual only: no auto-rotate or shell profile hook. WARP install requires confirmation.' -ForegroundColor 'DarkGray'
+    Write-Host '    Manual only: no auto-rotate or shell profile hook. WARP and OpenCode installs require confirmation.' -ForegroundColor 'DarkGray'
+    Write-Host '    OpenCode auto-install uses npm if it is missing during rotate or clear-identity.' -ForegroundColor 'DarkGray'
     Write-Host '    After enable, restart the engine manually to pick up the proxy.' -ForegroundColor 'DarkGray'
     Write-Host '    Engine DB: ~/.local/share/opencode/opencode.db' -ForegroundColor 'DarkGray'
     Write-Host ''
