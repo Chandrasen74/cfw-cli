@@ -22,11 +22,17 @@ Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macO
 | [Features](#features) | Capabilities at a glance |
 | [Requirements](#requirements) | WARP, PowerShell 7+, curl, and optional Python |
 | [Install](#install) | Cloning and running `cfw-install.ps1` |
-| [Quick start](#quick-start) | First commands and the five main commands |
+| [Quick start](#quick-start) | First commands and the main commands |
 | [Commands](#commands) | Command reference, options, and exit codes |
 | [Example `cfw status` output](#example-cfw-status-output) | Sample status box |
 | [After enable: apply the proxy to your engine](#after-enable-apply-the-proxy-to-your-engine) | PowerShell and bash export and unset snippets |
 | [Rotate and clear-identity details](#rotate-and-clear-identity-details) | Rotation attempts, refusal rules, and free identity purge |
+| [Doctor](#doctor) | Local dependency and state diagnostics |
+| [Version](#version) | Version and platform information |
+| [Backup and restore](#backup-and-restore) | Manual engine file backups and restore confirmation |
+| [Config](#config) | Configuration defaults, overrides, and initialization |
+| [PowerShell completion](#powershell-completion) | Shell argument completion setup |
+| [JSON status](#json-status) | Machine-readable status output |
 | [State files and overrides](#state-files-and-overrides) | Prefs, backups, engine files, and environment variables |
 | [How it works](#how-it-works) | Command flow and the egress probe |
 | [Troubleshooting](#troubleshooting) | Common failures and fixes |
@@ -46,7 +52,11 @@ Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macO
 
 - Installable CLI with `~/.local/bin` shims for PowerShell and bash, plus a `cfw.cmd` shim on Windows
 - Colored, boxed output with spinners during waits in interactive terminals (plain polling when output is redirected)
-- `status` table: WARP engine, egress proxy and IP, local state, and a suggested next command
+- `status` table and JSON status output: WARP engine, egress proxy and IP, local state, and a suggested next command
+- `doctor` diagnostics for WARP, curl, Python, local files, data directory access, and proxy port
+- Timestamped `backup` and confirmation-protected `restore` for engine auth and database files
+- Configurable port, probe URL, rotation attempts, and probe timeout
+- PowerShell argument completion script through `cfw completion`
 - `enable` / `disable` lifecycle: WARP registration, proxy mode, proxy port, connection checks, saved prefs, and PowerShell / bash export and unset snippets
 - `rotate`: refuses managed registrations, runs up to 3 rotation attempts with backoff, and verifies the egress IP changed
 - Free identity purge for `auth.json` and `opencode.db` (via Python `sqlite3`) with timestamped backups
@@ -114,7 +124,7 @@ cfw --help
 cfw status
 ```
 
-The five main commands:
+The main commands:
 
 ```powershell
 cfw status
@@ -122,6 +132,10 @@ cfw enable
 cfw disable
 cfw rotate
 cfw clear-identity
+cfw doctor
+cfw version
+cfw backup
+cfw config
 ```
 
 ## Commands
@@ -140,6 +154,12 @@ cfw --help
 | `disable` | Marks egress disabled in prefs (`enabled: false`) and prints PowerShell and bash unset lines. WARP itself is not disconnected. |
 | `rotate` | Refuses managed registrations. Otherwise runs up to 3 rotation attempts (disconnect, registration delete, registration new, reconnect in proxy mode, verify new egress IP), then purges the free OpenCode identity, and prints a result box. |
 | `clear-identity` | Purges the free OpenCode identity only (`auth.json` entry and `opencode.db` rows) with backups. |
+| `doctor` | Checks PowerShell/platform, WARP, curl, Python, data directory write access, prefs JSON, engine DB readability, proxy port, and backups. Exits 1 only when WARP or curl is missing. |
+| `version` | Prints the cfw version, platform, and PowerShell version. `--version`, `-version`, and `-v` are aliases. |
+| `backup` | Copies existing `auth.json` and `opencode.db` into a timestamped folder under `backups/`, with a `manifest.json`. Does not modify the source files. |
+| `restore <backup-folder>` | Restores backed-up `auth.json` and/or `opencode.db` from a folder under `backups/` or a full folder path. Prompts before overwriting; use `--yes` to skip the prompt. |
+| `config` | Prints the effective configuration. `config --init` writes default values, and `config set <key> <value>` updates a value. |
+| `completion` | Prints PowerShell `Register-ArgumentCompleter` code for the current shell. |
 | `help` | Shows help and exits 0. |
 
 **Options**
@@ -147,6 +167,10 @@ cfw --help
 | Option | Behavior |
 | --- | --- |
 | `-h`, `--help` (also `-help`, `/?`, `help`) | Show help and exit 0. Checked before commands and before the `--auto` note. |
+| `--version`, `-version`, `-v` | Print version, platform, and PowerShell information, then exit 0. |
+| `status --json` | Print one compact JSON object to stdout without the normal status box. |
+| `restore <folder> --yes` | Restore without an interactive confirmation prompt. |
+| `--port`, `--probe-url`, `--max-attempts`, `--timeout-seconds` | Override the matching configuration value for this invocation. Each option accepts a following value or `--name=value`. |
 | `--auto` (also `-auto`, `-a`) | Accepted for compatibility only. Prints a note that auto-rotate is manual and says to run `cfw rotate` yourself. It does not enable any background rotation. With no command, prints the note and then help, exit 0. Combined with a help flag, prints help only, exit 0. With a command, prints the note and runs the command. |
 
 **Exit codes**
@@ -250,12 +274,73 @@ unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 - If Python is missing while `opencode.db` exists, the DB purge is skipped with a warning. `auth.json` is still purged, but the command exits 1 because the purge is incomplete.
 - `clear-identity` exits 0 only for the success states (`auth.json` in `absent`, `removed`, `no-entry`; `opencode.db` in `absent`, `purged`, `no-rows`) and exits 1 otherwise, including Python missing while `opencode.db` exists.
 
+## Doctor
+
+`cfw doctor` runs local checks and prints an `ok`, warning, or failure for each item. WARP and curl are critical checks, so the command exits 1 if either is missing. Python, prefs, the database, data directory access, the configured proxy port, and the backups folder are reported as optional or non-critical checks. The doctor command does not connect or disconnect WARP, edit prefs, or change engine files.
+
+## Version
+
+`cfw version` prints the version from the repository's `VERSION` file, plus the current platform and PowerShell version. If the `VERSION` file is absent or empty, the command reports `1.3.0-dev`. Use `cfw --version`, `cfw -version`, or `cfw -v` for the same output.
+
+## Backup and restore
+
+`cfw backup` creates a timestamped subfolder in the cfw data directory's `backups/` folder. Existing `auth.json` and `opencode.db` files are copied without modifying their sources. Each folder includes a `manifest.json` with the timestamp, backed-up names, byte sizes, and source paths. If the engine home does not exist, the command exits 1.
+
+Restore a backup by its folder name or full path:
+
+```powershell
+cfw restore backup-20261225-120000-000
+cfw restore backup-20261225-120000-000 --yes
+```
+
+Without `--yes`, cfw asks before copying files into the engine home. Restore can overwrite matching destination files, so inspect the folder before confirming. The manifest is required, and only `auth.json` and `opencode.db` are restored.
+
+## Config
+
+The optional `config.json` file lives in the cfw data directory. Its default values are:
+
+```json
+{
+  "port": 40000,
+  "probeUrl": "https://cloudflare.com/cdn-cgi/trace",
+  "maxAttempts": 3,
+  "timeoutSeconds": 8
+}
+```
+
+Configuration precedence is command-line flags, environment variables, `config.json`, then built-in defaults. Supported environment variables are `CFW_PORT`, `CFW_PROBE_URL`, `CFW_MAX_ATTEMPTS`, and `CFW_TIMEOUT_SECONDS`. Command-line overrides are `--port`, `--probe-url`, `--max-attempts`, and `--timeout-seconds`.
+
+```powershell
+cfw config
+cfw config --init
+cfw config set port 40001
+cfw status --port 40001
+```
+
+`config set` writes the selected value to `config.json`. `config --init` writes a file containing the defaults.
+
+## PowerShell completion
+
+Print the argument completer and register it in the current PowerShell session:
+
+```powershell
+$completion = cfw completion
+Invoke-Expression ($completion -join "`n")
+```
+
+The completer suggests cfw commands and common flags. Setting `CFW_COMPLETION=0` disables automatic completer registration when the script is loaded.
+
+## JSON status
+
+`cfw status --json` emits one compact JSON object to stdout and exits 0, without the boxed status view or WARP install prompt. The object includes `warpCli`, `warpVersion`, `warpState`, `network`, `proxy`, `listener`, `egressIp`, `warpOn`, `prefsEnabled`, `prefsPort`, `prefsFile`, `engineDb`, `engineDbSizeBytes`, `engineHome`, `backupsCount`, `backupsDir`, and `next`. When a value is unavailable, it is empty or null as appropriate.
+
 ## State files and overrides
 
 | Path | Contents |
 | --- | --- |
 | Windows: `%APPDATA%\cfw-code\egress.json`; Linux/macOS: `${XDG_CONFIG_HOME:-~/.config}/cfw-code/egress.json` | Prefs JSON written by `enable` and `disable`, for example `{ "enabled": true, "port": 40000 }`. Defaults are `enabled: false` and `port: 40000`. Unknown extra keys already in the file are preserved. |
-| cfw data directory's `backups/` folder | Timestamped backups: `auth.json.<yyyyMMddHHmmss>.bak` and `free-identity-<unix>.json`. |
+| cfw data directory's `config.json` | Optional config values: `port`, `probeUrl`, `maxAttempts`, and `timeoutSeconds`. |
+| cfw data directory's `backups/` folder | Identity purge backups plus timestamped `backup-*/` folders containing `auth.json`, `opencode.db`, and `manifest.json` when those source files exist. |
 | Engine home's `auth.json` | OpenCode auth file. The `opencode` entry is removed during the free identity purge. |
 | Engine home's `opencode.db` | OpenCode SQLite database. Free identity rows are removed during the purge. |
 
@@ -268,6 +353,10 @@ unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 | `CFW_WARP_CLI` | auto-detected | Explicit path to `warp-cli` (or `warp-cli.exe` on Windows), or a command name. When set, auto-detection is skipped; if it cannot be resolved, `cfw` treats WARP as missing. |
 | `CFW_DATA_DIR` | Windows: `%APPDATA%\cfw-code`; Linux/macOS: `${XDG_CONFIG_HOME:-~/.config}/cfw-code` | Alternate folder for `egress.json` and `backups/`. |
 | `CFW_ENGINE_HOME` | Windows: `~/.local/share/opencode`; Linux/macOS: `${XDG_DATA_HOME:-~/.local/share}/opencode` | Alternate engine home containing `auth.json` and `opencode.db`. |
+| `CFW_PORT` | `40000` | Override the configured proxy port. |
+| `CFW_PROBE_URL` | `https://cloudflare.com/cdn-cgi/trace` | Override the egress probe URL. |
+| `CFW_MAX_ATTEMPTS` | `3` | Override the maximum rotation attempts. |
+| `CFW_TIMEOUT_SECONDS` | `8` | Override the egress probe timeout in seconds. |
 
 ## How it works
 
@@ -311,6 +400,7 @@ cfw-cli/
 │   └── demo.svg
 ├── cfw.ps1
 ├── cfw-install.ps1
+├── VERSION
 ├── README.md
 ├── LICENSE
 └── .gitignore
@@ -318,7 +408,8 @@ cfw-cli/
 
 | File | Purpose |
 | --- | --- |
-| `cfw.ps1` | Main CLI: `status`, `enable`, `disable`, `rotate`, `clear-identity`, and help. |
+| `cfw.ps1` | Main CLI: status, lifecycle, diagnostic, backup, restore, config, version, completion, and help commands. |
+| `VERSION` | Current cfw release version. |
 | `cfw-install.ps1` | Idempotent installer for the `~/.local/bin` shims and platform PATH setup. |
 | `README.md` | This documentation. |
 | `LICENSE` | MIT license text. |

@@ -1,9 +1,9 @@
-﻿<#
+<#
 .SYNOPSIS
     cfw - cfw Code Egress CLI.
 .DESCRIPTION
     Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macOS.
-    Commands: status, enable, disable, rotate, clear-identity, help.
+    Commands: status, enable, disable, rotate, clear-identity, doctor, version, backup, restore, config, completion, help.
 .NOTES
     Manual only: no auto-rotate, no shell profile hook. WARP install requires confirmation.
     Engine DB path defaults to ~/.local/share/opencode/opencode.db.
@@ -38,6 +38,28 @@ if ($env:CFW_DATA_DIR) {
 }
 $PrefsFile = Join-Path $DataDir 'egress.json'
 $BackupDir = Join-Path $DataDir 'backups'
+$ConfigFile = Join-Path $DataDir 'config.json'
+$script:Version = '1.3.0'
+$script:Config = [ordered]@{
+    port = 40000
+    probeUrl = 'https://cloudflare.com/cdn-cgi/trace'
+    maxAttempts = 3
+    timeoutSeconds = 8
+}
+if (Test-Path -LiteralPath $ConfigFile -PathType Leaf) {
+    try {
+        $configFromFile = Get-Content -LiteralPath $ConfigFile -Raw | ConvertFrom-Json
+        foreach ($key in @('port', 'probeUrl', 'maxAttempts', 'timeoutSeconds')) {
+            $property = $configFromFile.PSObject.Properties[$key]
+            if ($null -ne $property) { $script:Config[$key] = $property.Value }
+        }
+    } catch { }
+}
+$validatedNumber = 0
+if (-not [int]::TryParse([string]$script:Config.port, [ref]$validatedNumber) -or $validatedNumber -lt 1 -or $validatedNumber -gt 65535) { $script:Config.port = 40000 } else { $script:Config.port = $validatedNumber }
+if (-not [int]::TryParse([string]$script:Config.maxAttempts, [ref]$validatedNumber) -or $validatedNumber -lt 1) { $script:Config.maxAttempts = 3 } else { $script:Config.maxAttempts = $validatedNumber }
+if (-not [int]::TryParse([string]$script:Config.timeoutSeconds, [ref]$validatedNumber) -or $validatedNumber -lt 1) { $script:Config.timeoutSeconds = 8 } else { $script:Config.timeoutSeconds = $validatedNumber }
+if (-not [string]$script:Config.probeUrl) { $script:Config.probeUrl = 'https://cloudflare.com/cdn-cgi/trace' }
 
 if ($env:CFW_ENGINE_HOME) {
     $EngineHome = $env:CFW_ENGINE_HOME
@@ -655,7 +677,7 @@ function Find-Python {
 # ---------------------------------------------------------------------------
 
 function Load-Prefs {
-    $result = @{ enabled = $false; port = 40000 }
+    $result = @{ enabled = $false; port = [int]$script:Config.port }
     if (Test-Path -LiteralPath $PrefsFile) {
         try {
             $raw = Get-Content -LiteralPath $PrefsFile -Raw
@@ -735,17 +757,19 @@ function Invoke-WarpRun {
 
 function Get-EgressProbe {
     param(
-        [int]$Port = 40000,
+        [int]$Port = 0,
         [switch]$Silent,
         [int]$Indent = 2
     )
+    if ($Port -le 0) { $Port = [int]$script:Config.port }
     $curl = Resolve-Curl
     if (-not $curl) {
         if (-not $Silent) { Write-Step -Kind 'warn' -Text 'curl.exe not found; egress probe skipped' -Indent $Indent }
         return @{ Ok = $false; Ip = ''; Warp = ''; Error = 'curl.exe not found'; Raw = '' }
     }
-    $curlArgs = @('-s', '--max-time', '8', '--connect-timeout', '3', '--socks5-hostname', "127.0.0.1:$Port", 'https://cloudflare.com/cdn-cgi/trace')
-    $res = Invoke-ProcessWithSpinner -FilePath $curl -Arguments $curlArgs -Label 'Probing egress IP through WARP' -DoneLabel 'Egress probe' -TimeoutSec 12 -Indent $Indent -Silent
+    $timeout = [int]$script:Config.timeoutSeconds
+    $curlArgs = @('-s', '--max-time', [string]$timeout, '--connect-timeout', '3', '--socks5-hostname', "127.0.0.1:$Port", [string]$script:Config.probeUrl)
+    $res = Invoke-ProcessWithSpinner -FilePath $curl -Arguments $curlArgs -Label 'Probing egress IP through WARP' -DoneLabel 'Egress probe' -TimeoutSec ($timeout + 4) -Indent $Indent -Silent
     $ip = ''
     $warp = ''
     foreach ($line in ($res.StdOut -split "\r?\n")) {
@@ -1168,6 +1192,8 @@ function Invoke-WarpInstallPrompt {
 # ---------------------------------------------------------------------------
 
 function Invoke-Status {
+    param([switch]$Json)
+    if ($Json) { return (Invoke-StatusJson) }
     Write-CommandHeader -Name 'status' -Subtitle 'Current WARP, egress, and local state'
     $warp = Resolve-WarpCli
     if (-not $warp) {
@@ -1175,11 +1201,12 @@ function Invoke-Status {
         if (-not $warp) { return 1 }
     }
     $prefs = Load-Prefs
-    $port = 40000
+    $port = [int]$script:Config.port
     if ($prefs.port) {
         $parsedPort = 0
         if ([int]::TryParse([string]$prefs.port, [ref]$parsedPort) -and $parsedPort -gt 0 -and $parsedPort -lt 65536) { $port = $parsedPort }
     }
+    if ($script:PortFlagSet) { $port = [int]$script:Config.port }
 
     $versionText = 'unknown'
     $verRes = Invoke-External -FilePath $warp -Arguments @('--version') -TimeoutSec 8
@@ -1276,10 +1303,10 @@ function Invoke-Status {
     $rows.Add((New-KeyValueRow -Label 'engine home' -Value (Format-CompactPath $EngineHome)))
     $backupCount = 0
     if (Test-Path -LiteralPath $BackupDir) {
-        try { $backupCount = @(Get-ChildItem -LiteralPath $BackupDir -File -ErrorAction SilentlyContinue).Count } catch { $backupCount = 0 }
+        try { $backupCount = @(Get-ChildItem -LiteralPath $BackupDir -Force -ErrorAction SilentlyContinue).Count } catch { $backupCount = 0 }
     }
-    $backupLabel = 'files'
-    if ($backupCount -eq 1) { $backupLabel = 'file' }
+    $backupLabel = 'items'
+    if ($backupCount -eq 1) { $backupLabel = 'item' }
     $rows.Add((New-KeyValueRow -Label 'backups' -Value @(
         @{ Text = ('{0} {1}' -f $backupCount, $backupLabel); Color = 'White' },
         @{ Text = (' · ' + (Format-CompactPath $BackupDir)); Color = 'DarkGray' }
@@ -1313,7 +1340,7 @@ function Invoke-Enable {
         if (Invoke-WarpInstallPrompt) { $warp = Resolve-WarpCli } else { return 1 }
         if (-not $warp) { return 1 }
     }
-    $port = 40000
+    $port = [int]$script:Config.port
     $ok = Connect-WarpProxy -WarpCli $warp -Port $port -ShowProgress
     if (-not $ok) {
         Write-Host ''
@@ -1421,8 +1448,8 @@ function Invoke-Rotate {
         if (Invoke-WarpInstallPrompt) { $warp = Resolve-WarpCli } else { return 1 }
         if (-not $warp) { return 1 }
     }
-    $port = 40000
-    $maxAttempts = 3
+    $port = [int]$script:Config.port
+    $maxAttempts = [int]$script:Config.maxAttempts
 
     # Managed registrations are never rotated
     $reg = Get-WarpRegistration -WarpCli $warp
@@ -1607,6 +1634,300 @@ function Invoke-ClearIdentity {
     return 1
 }
 
+function Get-CfwPlatformName {
+    if ($script:OnWindows) { return 'Windows' }
+    if ($script:OnMac) { return 'macOS' }
+    if ($script:OnLinux) { return 'Linux' }
+    return 'Unknown'
+}
+
+function Get-CfwVersion {
+    $versionFile = Join-Path $PSScriptRoot 'VERSION'
+    if (Test-Path -LiteralPath $versionFile -PathType Leaf) {
+        $versionText = (Get-Content -LiteralPath $versionFile -Raw).Trim()
+        if ($versionText) { return $versionText }
+    }
+    return '1.3.0-dev'
+}
+
+function Get-ConfigDefaults {
+    return [ordered]@{
+        port = 40000
+        probeUrl = 'https://cloudflare.com/cdn-cgi/trace'
+        maxAttempts = 3
+        timeoutSeconds = 8
+    }
+}
+
+function Save-CfwConfig {
+    param($Config)
+    if (-not (Test-Path -LiteralPath $DataDir -PathType Container)) {
+        $null = New-Item -ItemType Directory -Path $DataDir -Force
+    }
+    $json = $Config | ConvertTo-Json -Depth 5
+    [System.IO.File]::WriteAllText($ConfigFile, ($json + [Environment]::NewLine), (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Invoke-CfwVersion {
+    [Console]::Out.WriteLine(('cfw {0}' -f (Get-CfwVersion)))
+    [Console]::Out.WriteLine(('Platform: {0}' -f (Get-CfwPlatformName)))
+    [Console]::Out.WriteLine(('PowerShell: {0}' -f $PSVersionTable.PSVersion.ToString()))
+    return 0
+}
+
+function Invoke-StatusJson {
+    $warp = Resolve-WarpCli
+    $warpVersion = 'unknown'
+    $state = 'Unknown'
+    $network = ''
+    if ($warp) {
+        $versionResult = Invoke-External -FilePath $warp -Arguments @('--version') -TimeoutSec 8
+        if ($versionResult.StdOut) {
+            $candidate = @($versionResult.StdOut -split "\r?\n" | Where-Object { $_.Trim() } | Select-Object -First 1)
+            if ($candidate.Count -gt 0) { $warpVersion = ($candidate[0].Trim() -replace '^(?i)warp-cli\s+', '') }
+        }
+        $statusResult = Invoke-External -FilePath $warp -Arguments @('status') -TimeoutSec 10
+        $state = ConvertTo-WarpState -Text $statusResult.Output
+        if ($statusResult.Output -match '(?im)^\s*Network:\s*(.+?)\s*$') { $network = $Matches[1] }
+    }
+    $prefs = Load-Prefs
+    $port = [int]$script:Config.port
+    $parsedPrefsPort = 0
+    if ($prefs.port -and [int]::TryParse([string]$prefs.port, [ref]$parsedPrefsPort) -and $parsedPrefsPort -gt 0 -and $parsedPrefsPort -lt 65536) { $port = $parsedPrefsPort }
+    if ($script:PortFlagSet) { $port = [int]$script:Config.port }
+    $listening = Test-TcpPort -HostName '127.0.0.1' -Port $port -TimeoutMs 400
+    $egressIp = ''
+    $warpOn = ''
+    if ($listening) {
+        $curl = Resolve-Curl
+        if ($curl) {
+            $curlResult = Invoke-External -FilePath $curl -Arguments @('-s', '--max-time', [string]$script:Config.timeoutSeconds, '--connect-timeout', '3', '--socks5-hostname', ('127.0.0.1:{0}' -f $port), [string]$script:Config.probeUrl) -TimeoutSec ([int]$script:Config.timeoutSeconds + 3)
+            foreach ($line in ($curlResult.StdOut -split "\r?\n")) {
+                if ($line -match '^ip=(.+)$') { $egressIp = $Matches[1].Trim() }
+                elseif ($line -match '^warp=(.+)$') { $warpOn = $Matches[1].Trim() }
+            }
+        }
+    }
+    $dbSize = $null
+    if (Test-Path -LiteralPath $DbFile -PathType Leaf) { try { $dbSize = [long](Get-Item -LiteralPath $DbFile).Length } catch { } }
+    $backupCount = 0
+    if (Test-Path -LiteralPath $BackupDir -PathType Container) { try { $backupCount = @(Get-ChildItem -LiteralPath $BackupDir -Force -ErrorAction SilentlyContinue).Count } catch { } }
+    $nextCommand = 'cfw enable'
+    $nextReason = 'connect WARP and route through the proxy'
+    if ($state -eq 'Connected' -and [bool]$prefs.enabled) { $nextCommand = 'cfw rotate'; $nextReason = 'switch to a fresh egress identity' }
+    elseif ($state -eq 'Connected') { $nextReason = 'mark egress enabled in prefs' }
+    $data = [ordered]@{
+        warpCli = $warp
+        warpVersion = $warpVersion
+        warpState = $state
+        network = $network
+        proxy = ('socks5h://127.0.0.1:{0}' -f $port)
+        listener = [bool]$listening
+        egressIp = $egressIp
+        warpOn = $warpOn
+        prefsEnabled = [bool]$prefs.enabled
+        prefsPort = $port
+        prefsFile = $PrefsFile
+        engineDb = $DbFile
+        engineDbSizeBytes = $dbSize
+        engineHome = $EngineHome
+        backupsCount = $backupCount
+        backupsDir = $BackupDir
+        next = [ordered]@{ command = $nextCommand; reason = $nextReason }
+    }
+    [Console]::Out.WriteLine(($data | ConvertTo-Json -Depth 8 -Compress))
+    return 0
+}
+
+function Invoke-CfwDoctor {
+    $okCount = 0
+    $warningCount = 0
+    $failureCount = 0
+    $warp = Resolve-WarpCli
+    if ($warp) {
+        $warpVersion = 'unknown'
+        $versionResult = Invoke-External -FilePath $warp -Arguments @('--version') -TimeoutSec 8
+        if ($versionResult.StdOut) { $warpVersion = Get-BriefText -Text $versionResult.StdOut -MaxLength 60 }
+        Write-Step -Kind 'ok' -Text 'WARP installed' -Detail ('{0} · {1}' -f (Format-CompactPath $warp), $warpVersion)
+        $okCount++
+    } else {
+        Write-Step -Kind 'fail' -Text 'WARP CLI not found'
+        $failureCount++
+    }
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+        Write-Step -Kind 'ok' -Text ('PowerShell {0} on {1}' -f $PSVersionTable.PSVersion, (Get-CfwPlatformName))
+        $okCount++
+    } else {
+        Write-Step -Kind 'warn' -Text ('PowerShell {0} on {1}, version 7+ is required' -f $PSVersionTable.PSVersion, (Get-CfwPlatformName))
+        $warningCount++
+    }
+    $curl = Resolve-Curl
+    if ($curl) { Write-Step -Kind 'ok' -Text 'curl available' -Detail (Format-CompactPath $curl); $okCount++ }
+    else { Write-Step -Kind 'fail' -Text 'curl not found'; $failureCount++ }
+    $python = Find-Python
+    if ($python) { Write-Step -Kind 'ok' -Text 'Python available' -Detail (Format-CompactPath $python); $okCount++ }
+    else { Write-Step -Kind 'warn' -Text 'Python not found'; $warningCount++ }
+    $dirExists = Test-Path -LiteralPath $DataDir -PathType Container
+    $writable = $false
+    if ($dirExists) {
+        $probePath = Join-Path $DataDir ('.cfw-doctor-' + [Guid]::NewGuid().ToString('N'))
+        try {
+            $stream = [System.IO.File]::Open($probePath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+            $stream.Dispose()
+            Remove-Item -LiteralPath $probePath -Force
+            $writable = $true
+        } catch { try { Remove-Item -LiteralPath $probePath -Force -ErrorAction SilentlyContinue } catch { } }
+    }
+    if ($dirExists -and $writable) { Write-Step -Kind 'ok' -Text 'cfw data directory exists and is writable' -Detail (Format-CompactPath $DataDir); $okCount++ }
+    elseif (-not $dirExists) { Write-Step -Kind 'warn' -Text 'cfw data directory does not exist' -Detail (Format-CompactPath $DataDir); $warningCount++ }
+    else { Write-Step -Kind 'warn' -Text 'cfw data directory is not writable' -Detail (Format-CompactPath $DataDir); $warningCount++ }
+    if (Test-Path -LiteralPath $PrefsFile -PathType Leaf) {
+        try {
+            $prefsRaw = Get-Content -LiteralPath $PrefsFile -Raw
+            if (-not $prefsRaw -or -not $prefsRaw.Trim()) { throw 'Prefs file is empty.' }
+            $null = $prefsRaw | ConvertFrom-Json -ErrorAction Stop
+            Write-Step -Kind 'ok' -Text 'prefs file contains valid JSON'
+            $okCount++
+        }
+        catch { Write-Step -Kind 'warn' -Text 'prefs file contains invalid JSON' -Detail (Format-CompactPath $PrefsFile); $warningCount++ }
+    } else { Write-Step -Kind 'info' -Text 'prefs file not created yet'; $okCount++ }
+    if (Test-Path -LiteralPath $DbFile -PathType Leaf) {
+        try {
+            $dbStream = [System.IO.File]::Open($DbFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            $dbStream.Dispose()
+            $dbBytes = [long](Get-Item -LiteralPath $DbFile).Length
+            Write-Step -Kind 'ok' -Text 'engine DB exists and is readable' -Detail ('{0} ({1} bytes)' -f (Format-CompactPath $DbFile), $dbBytes)
+            $okCount++
+        } catch { Write-Step -Kind 'warn' -Text 'engine DB exists but is not readable' -Detail (Format-CompactPath $DbFile); $warningCount++ }
+    } else { Write-Step -Kind 'info' -Text 'engine DB not found'; $okCount++ }
+    $port = [int]$script:Config.port
+    if (Test-TcpPort -HostName '127.0.0.1' -Port $port -TimeoutMs 300) { Write-Step -Kind 'warn' -Text ('port {0} is in use' -f $port); $warningCount++ }
+    else { Write-Step -Kind 'ok' -Text ('port {0} is free' -f $port); $okCount++ }
+    $backupCount = 0
+    if (Test-Path -LiteralPath $BackupDir -PathType Container) { $backupCount = @(Get-ChildItem -LiteralPath $BackupDir -Force -ErrorAction SilentlyContinue).Count }
+    Write-Step -Kind 'info' -Text ('backups directory: {0} items' -f $backupCount) -Detail (Format-CompactPath $BackupDir)
+    $okCount++
+    Write-Host ('doctor: {0} ok, {1} warnings, {2} failures' -f $okCount, $warningCount, $failureCount)
+    if ($failureCount -gt 0) { return 1 }
+    return 0
+}
+
+function Invoke-CfwBackup {
+    if (-not (Test-Path -LiteralPath $EngineHome -PathType Container)) {
+        Write-Step -Kind 'fail' -Text 'Engine home is missing' -Detail (Format-CompactPath $EngineHome)
+        return 1
+    }
+    if (-not (Test-Path -LiteralPath $BackupDir -PathType Container)) { $null = New-Item -ItemType Directory -Path $BackupDir -Force }
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+    $folderName = 'backup-{0}' -f $stamp
+    $destination = Join-Path $BackupDir $folderName
+    $null = New-Item -ItemType Directory -Path $destination -Force
+    $files = @()
+    foreach ($source in @($AuthFile, $DbFile)) {
+        if (Test-Path -LiteralPath $source -PathType Leaf) {
+            $name = Split-Path -Leaf $source
+            $target = Join-Path $destination $name
+            Copy-Item -LiteralPath $source -Destination $target
+            $files += [ordered]@{ name = $name; sizeBytes = [long](Get-Item -LiteralPath $target).Length; sourcePath = $source }
+            Write-Step -Kind 'ok' -Text ('Backed up {0}' -f $name) -Detail ('{0} bytes' -f (Get-Item -LiteralPath $target).Length)
+        }
+    }
+    $manifest = [ordered]@{ timestamp = (Get-Date).ToString('o'); files = @($files) }
+    [System.IO.File]::WriteAllText((Join-Path $destination 'manifest.json'), ($manifest | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
+    Write-Step -Kind 'info' -Text ('Backup folder: {0}' -f (Format-CompactPath $destination))
+    return 0
+}
+
+function Invoke-CfwRestore {
+    param([string]$BackupPath, [switch]$Yes)
+    if (-not $BackupPath) { Write-Step -Kind 'fail' -Text 'Specify a backup folder name or path'; return 1 }
+    $sourceFolder = $BackupPath
+    if (-not [System.IO.Path]::IsPathRooted($sourceFolder)) { $sourceFolder = Join-Path $BackupDir $sourceFolder }
+    if (-not (Test-Path -LiteralPath $sourceFolder -PathType Container)) { Write-Step -Kind 'fail' -Text 'Backup folder not found' -Detail $sourceFolder; return 1 }
+    $manifestFile = Join-Path $sourceFolder 'manifest.json'
+    if (-not (Test-Path -LiteralPath $manifestFile -PathType Leaf)) { Write-Step -Kind 'fail' -Text 'Backup manifest.json is missing'; return 1 }
+    try { $null = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json -ErrorAction Stop }
+    catch { Write-Step -Kind 'fail' -Text 'Backup manifest.json is invalid'; return 1 }
+    $restoreItems = @()
+    foreach ($name in @('auth.json', 'opencode.db')) {
+        $candidate = Join-Path $sourceFolder $name
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $restoreItems += $name }
+    }
+    if ($restoreItems.Count -eq 0) { Write-Step -Kind 'fail' -Text 'Backup contains no restorable auth.json or opencode.db'; return 1 }
+    if (-not $Yes) {
+        try { $answer = Read-Host ('Restore {0} to engine home {1}? [y/N]' -f ($restoreItems -join ', '), (Format-CompactPath $EngineHome)) }
+        catch { Write-Step -Kind 'fail' -Text 'Could not read confirmation'; return 1 }
+        if ($answer -notmatch '^(?i)y$') { Write-Step -Kind 'warn' -Text 'Restore declined'; return 1 }
+    }
+    if (-not (Test-Path -LiteralPath $EngineHome -PathType Container)) { $null = New-Item -ItemType Directory -Path $EngineHome -Force }
+    foreach ($name in $restoreItems) {
+        Copy-Item -LiteralPath (Join-Path $sourceFolder $name) -Destination (Join-Path $EngineHome $name) -Force
+        Write-Step -Kind 'ok' -Text ('Restored {0}' -f $name) -Detail (Format-CompactPath (Join-Path $EngineHome $name))
+    }
+    return 0
+}
+
+function Invoke-CfwConfig {
+    param([string[]]$Arguments)
+    if ($Arguments.Count -gt 0 -and $Arguments[0] -eq 'set') {
+        if ($Arguments.Count -lt 3) { Write-Step -Kind 'fail' -Text 'Usage: cfw config set <key> <value>'; return 1 }
+        $key = $Arguments[1]
+        $valueText = $Arguments[2]
+        if ($key -notin @('port', 'probeUrl', 'maxAttempts', 'timeoutSeconds')) { Write-Step -Kind 'fail' -Text ('Unknown config key: {0}' -f $key); return 1 }
+        try {
+            if ($key -eq 'probeUrl') { $value = $valueText }
+            else {
+                $value = 0
+                if (-not [int]::TryParse($valueText, [ref]$value) -or $value -le 0) { throw 'Value must be a positive integer.' }
+                if ($key -eq 'port' -and $value -gt 65535) { throw 'Port must be between 1 and 65535.' }
+            }
+            $saved = Get-ConfigDefaults
+            if (Test-Path -LiteralPath $ConfigFile -PathType Leaf) {
+                $loaded = Get-Content -LiteralPath $ConfigFile -Raw | ConvertFrom-Json -ErrorAction Stop
+                foreach ($name in @('port', 'probeUrl', 'maxAttempts', 'timeoutSeconds')) { if ($null -ne $loaded.PSObject.Properties[$name]) { $saved[$name] = $loaded.$name } }
+            }
+            $saved[$key] = $value
+            Save-CfwConfig -Config $saved
+            $script:Config[$key] = $value
+            $envName = switch ($key) {
+                'port' { 'CFW_PORT' }
+                'probeUrl' { 'CFW_PROBE_URL' }
+                'maxAttempts' { 'CFW_MAX_ATTEMPTS' }
+                'timeoutSeconds' { 'CFW_TIMEOUT_SECONDS' }
+            }
+            $envOverride = [Environment]::GetEnvironmentVariable($envName)
+            if ($envOverride) {
+                if ($key -eq 'probeUrl') { $script:Config[$key] = $envOverride }
+                else { $envNumber = 0; if ([int]::TryParse($envOverride, [ref]$envNumber) -and $envNumber -gt 0) { $script:Config[$key] = $envNumber } }
+            }
+            if ($script:CliConfigValues.ContainsKey($key)) { $script:Config[$key] = $script:CliConfigValues[$key] }
+        } catch { Write-Step -Kind 'fail' -Text 'Could not update config' -Detail $_.Exception.Message; return 1 }
+    } elseif ($Arguments -contains '--init') {
+        try { Save-CfwConfig -Config (Get-ConfigDefaults); Write-Step -Kind 'ok' -Text ('Wrote default config: {0}' -f (Format-CompactPath $ConfigFile)) }
+        catch { Write-Step -Kind 'fail' -Text 'Could not initialize config' -Detail $_.Exception.Message; return 1 }
+    } elseif ($Arguments.Count -gt 0) { Write-Step -Kind 'fail' -Text 'Usage: cfw config [--init] or cfw config set <key> <value>'; return 1 }
+    [Console]::Out.WriteLine(($script:Config | ConvertTo-Json -Depth 5))
+    return 0
+}
+
+function Get-CfwCompletionScript {
+    return @'
+Register-ArgumentCompleter -CommandName cfw,cfw.ps1,cfw.cmd -Native -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+    $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'help')
+    $flags = @('--json', '--yes', '--help', '-h', '--init')
+    $current = [string]$wordToComplete
+    $candidates = @($commands + $flags) | Where-Object { $_ -like ($current + '*') }
+    foreach ($candidate in $candidates) { [System.Management.Automation.CompletionResult]::new($candidate, $candidate, 'ParameterValue', $candidate) }
+}
+'@
+}
+
+function Invoke-CfwCompletion {
+    [Console]::Out.WriteLine((Get-CfwCompletionScript))
+    return 0
+}
+
 function Show-Help {
     $bannerRows = @(
         '',
@@ -1623,7 +1944,19 @@ function Show-Help {
             @{ Text = ' · '; Color = 'DarkGray' },
             @{ Text = 'rotate'; Color = 'Cyan' },
             @{ Text = ' · '; Color = 'DarkGray' },
-            @{ Text = 'clear-identity'; Color = 'Cyan' }
+            @{ Text = 'clear-identity'; Color = 'Cyan' },
+            @{ Text = ' · '; Color = 'DarkGray' },
+            @{ Text = 'doctor'; Color = 'Cyan' },
+            @{ Text = ' · '; Color = 'DarkGray' },
+            @{ Text = 'version'; Color = 'Cyan' },
+            @{ Text = ' · '; Color = 'DarkGray' },
+            @{ Text = 'backup'; Color = 'Cyan' },
+            @{ Text = ' · '; Color = 'DarkGray' },
+            @{ Text = 'restore'; Color = 'Cyan' },
+            @{ Text = ' · '; Color = 'DarkGray' },
+            @{ Text = 'config'; Color = 'Cyan' },
+            @{ Text = ' · '; Color = 'DarkGray' },
+            @{ Text = 'completion'; Color = 'Cyan' }
         ),
         ''
     )
@@ -1641,6 +1974,12 @@ function Show-Help {
         @('disable', 'Mark egress disabled and show unset steps'),
         @('rotate', 'Rotate WARP identity, then purge free identity'),
         @('clear-identity', 'Purge free identity (auth.json + opencode.db)'),
+        @('doctor', 'Check local dependencies and state'),
+        @('version', 'Show cfw, platform, and PowerShell versions'),
+        @('backup', 'Back up auth.json and opencode.db'),
+        @('restore', 'Restore files from a named backup folder'),
+        @('config', 'Show or edit effective configuration'),
+        @('completion', 'Print PowerShell argument completion code'),
         @('help', 'Show this help')
     )
     foreach ($item in $commands) {
@@ -1651,6 +1990,9 @@ function Show-Help {
     Write-SectionLabel 'Options'
     $options = @(
         @('-h, --help', 'Show this help'),
+        @('--version, -v', 'Show version information'),
+        @('--json', 'Print status as JSON'),
+        @('--yes', 'Skip restore confirmation'),
         @('--auto', 'Accepted for compatibility; auto-rotate is manual only')
     )
     foreach ($item in $options) {
@@ -1663,6 +2005,10 @@ function Show-Help {
     Write-Host '    cfw enable' -ForegroundColor 'White'
     Write-Host '    cfw rotate' -ForegroundColor 'White'
     Write-Host '    cfw clear-identity' -ForegroundColor 'White'
+    Write-Host '    cfw status --json' -ForegroundColor 'White'
+    Write-Host '    cfw doctor' -ForegroundColor 'White'
+    Write-Host '    cfw backup' -ForegroundColor 'White'
+    Write-Host '    cfw config --init' -ForegroundColor 'White'
     Write-Host ''
     Write-SectionLabel 'Notes'
     Write-Host '    Manual only: no auto-rotate or shell profile hook. WARP install requires confirmation.' -ForegroundColor 'DarkGray'
@@ -1682,26 +2028,62 @@ foreach ($a in $args) {
 
 $command = ''
 $wantHelp = $false
+$wantVersion = $false
 $autoFlag = $false
+$jsonFlag = $false
+$yesFlag = $false
+$initFlag = $false
 $unknown = @()
+$positionals = @()
+$script:PortFlagSet = $false
+$script:CliConfigValues = @{}
 
-foreach ($tok in $tokens) {
-    $t = $tok.Trim()
+foreach ($name in @('port', 'probeUrl', 'maxAttempts', 'timeoutSeconds')) {
+    $envName = switch ($name) {
+        'port' { 'CFW_PORT' }
+        'probeUrl' { 'CFW_PROBE_URL' }
+        'maxAttempts' { 'CFW_MAX_ATTEMPTS' }
+        'timeoutSeconds' { 'CFW_TIMEOUT_SECONDS' }
+    }
+    $envValue = [Environment]::GetEnvironmentVariable($envName)
+    if ($envValue) {
+        if ($name -eq 'probeUrl') { $script:Config[$name] = $envValue }
+        else { $parsedValue = 0; if ([int]::TryParse($envValue, [ref]$parsedValue) -and $parsedValue -gt 0) { $script:Config[$name] = $parsedValue } }
+    }
+}
+
+for ($tokenIndex = 0; $tokenIndex -lt $tokens.Count; $tokenIndex++) {
+    $t = $tokens[$tokenIndex].Trim()
     if (-not $t) { continue }
     $lower = $t.ToLowerInvariant()
-    if ($lower -in @('-h', '--help', '-help', '/?', 'help')) {
-        $wantHelp = $true
+    if ($lower -in @('-h', '--help', '-help', '/?', 'help')) { $wantHelp = $true; continue }
+    if ($lower -in @('--version', '-version', '-v')) { $wantVersion = $true; continue }
+    if ($lower -in @('--auto', '-auto', '-a')) { $autoFlag = $true; continue }
+    if ($lower -eq '--json') { $jsonFlag = $true; continue }
+    if ($lower -eq '--yes') { $yesFlag = $true; continue }
+    if ($lower -eq '--init') { $initFlag = $true; $positionals += '--init'; continue }
+    if ($t -match '^--(port|probe-url|max-attempts|timeout-seconds|timeout)=(.*)$') {
+        $optionName = $Matches[1]
+        $optionValue = $Matches[2]
+    } elseif ($lower -in @('--port', '--probe-url', '--max-attempts', '--timeout-seconds', '--timeout')) {
+        if ($tokenIndex + 1 -ge $tokens.Count) { $unknown += $t; continue }
+        $optionName = $lower.TrimStart('-')
+        $tokenIndex++
+        $optionValue = $tokens[$tokenIndex]
+    } else { $optionName = ''; $optionValue = '' }
+    if ($optionName) {
+        if ($optionName -eq 'probe-url') { $script:Config.probeUrl = $optionValue; $script:CliConfigValues.probeUrl = $optionValue }
+        else {
+            $parsedValue = 0
+            if (-not [int]::TryParse([string]$optionValue, [ref]$parsedValue) -or $parsedValue -le 0 -or ($optionName -eq 'port' -and $parsedValue -gt 65535)) { $unknown += ('{0} {1}' -f $t, $optionValue) }
+            elseif ($optionName -eq 'port') { $script:Config.port = $parsedValue; $script:PortFlagSet = $true; $script:CliConfigValues.port = $parsedValue }
+            elseif ($optionName -eq 'max-attempts') { $script:Config.maxAttempts = $parsedValue; $script:CliConfigValues.maxAttempts = $parsedValue }
+            else { $script:Config.timeoutSeconds = $parsedValue; $script:CliConfigValues.timeoutSeconds = $parsedValue }
+        }
         continue
     }
-    if ($lower -in @('--auto', '-auto', '-a')) {
-        $autoFlag = $true
-        continue
-    }
-    if ($lower.StartsWith('-') -or $lower.StartsWith('/')) {
-        $unknown += $t
-        continue
-    }
-    if (-not $command) { $command = $lower } else { $unknown += $t }
+    if ($lower.StartsWith('-') -or $lower.StartsWith('/')) { $unknown += $t; continue }
+    if (-not $command) { $command = $lower } else { $positionals += $t }
 }
 
 if ($tokens.Count -eq 0) {
@@ -1710,6 +2092,10 @@ if ($tokens.Count -eq 0) {
 }
 if ($wantHelp -or $command -eq 'help') {
     Show-Help
+    exit 0
+}
+if ($wantVersion) {
+    $null = Invoke-CfwVersion
     exit 0
 }
 if ($unknown.Count -gt 0) {
@@ -1730,11 +2116,22 @@ if ($autoFlag) { Write-AutoNote }
 $exitCode = 0
 try {
     switch ($command) {
-        'status' { $exitCode = Invoke-Status }
+        'status' { $exitCode = Invoke-Status -Json:$jsonFlag }
         'enable' { $exitCode = Invoke-Enable }
         'disable' { $exitCode = Invoke-Disable }
         'rotate' { $exitCode = Invoke-Rotate }
         'clear-identity' { $exitCode = Invoke-ClearIdentity }
+        'doctor' { $exitCode = Invoke-CfwDoctor }
+        'version' { $exitCode = Invoke-CfwVersion }
+        'backup' { $exitCode = Invoke-CfwBackup }
+        'restore' {
+            $restoreName = ''
+            if ($positionals.Count -gt 0) { $restoreName = $positionals[0] }
+            if ($positionals.Count -gt 1) { throw 'restore accepts one backup folder argument' }
+            $exitCode = Invoke-CfwRestore -BackupPath $restoreName -Yes:$yesFlag
+        }
+        'config' { $exitCode = Invoke-CfwConfig -Arguments $positionals }
+        'completion' { $exitCode = Invoke-CfwCompletion }
         'help' { Show-Help; $exitCode = 0 }
         default {
             Write-Host ''
@@ -1752,5 +2149,17 @@ try {
     $exitCode = 1
 } finally {
     try { [Console]::ResetColor() } catch { }
+}
+if ($env:CFW_COMPLETION -ne '0') {
+    try {
+        Register-ArgumentCompleter -CommandName cfw,cfw.ps1,cfw.cmd -Native -ScriptBlock {
+            param($wordToComplete, $commandAst, $cursorPosition)
+            $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'help')
+            $flags = @('--json', '--yes', '--help', '-h', '--init')
+            $current = [string]$wordToComplete
+            $candidates = @($commands + $flags) | Where-Object { $_ -like ($current + '*') }
+            foreach ($candidate in $candidates) { [System.Management.Automation.CompletionResult]::new($candidate, $candidate, 'ParameterValue', $candidate) }
+        }
+    } catch { }
 }
 exit $exitCode
