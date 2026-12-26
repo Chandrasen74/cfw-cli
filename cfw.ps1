@@ -636,8 +636,15 @@ function Resolve-WarpCli {
 }
 
 function Resolve-Tor {
-    if ($env:CFW_TOR) {
-        $override = $env:CFW_TOR.Trim().Trim('"')
+    $envTor = $env:CFW_TOR
+    if (-not $envTor) {
+        try {
+            $regTor = (Get-ItemProperty -Path 'HKCU:\Environment' -Name 'CFW_TOR' -ErrorAction Stop).CFW_TOR
+            if ($regTor) { $envTor = $regTor }
+        } catch { }
+    }
+    if ($envTor) {
+        $override = $envTor.Trim().Trim('"')
         if ($override) {
             if (Test-Path -LiteralPath $override -PathType Leaf) { return (Resolve-Path -LiteralPath $override).Path }
             $foundOverride = Get-Command $override -ErrorAction SilentlyContinue
@@ -1091,7 +1098,6 @@ function Write-TorConfig {
         'CookieAuthentication 1'
         'ClientOnly 1'
         ('DataDirectory "{0}"' -f $dataPath)
-        ('Log notice file "{0}"' -f $logPath)
     )
     [System.IO.File]::WriteAllLines($TorRcFile, [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
 }
