@@ -1779,7 +1779,6 @@ function Invoke-OpencodeStart {
     try {
         $startParams = @{
             FilePath = $openCode
-            ArgumentList = @()
             WorkingDirectory = $HOME
         }
         if ($script:OnWindows) {

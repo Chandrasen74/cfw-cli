@@ -2,6 +2,11 @@
 
 All notable changes to cfw are documented in this file.
 
+## [v1.7.1] - 2026-12-26
+
+### Fixed
+- `cfw opencode start`/`restart` crashed on PowerShell 5.1 due to an empty `ArgumentList` passed to `Start-Process`. Removed the empty argument array so OpenCode launches cleanly.
+
 ## [v1.7.0] - 2026-12-26
 
 ### Added
