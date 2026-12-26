@@ -2,6 +2,24 @@
 
 All notable changes to cfw are documented in this file.
 
+## [v1.4.0] - 2026-12-26
+
+### Added
+- Optional Tor egress alongside Cloudflare WARP: `cfw tor status`, `cfw tor enable`, `cfw tor disable`, and `cfw tor rotate`.
+- Managed Tor startup with a dedicated `torrc` under the cfw data directory, SOCKS5 listener on `127.0.0.1:9050`, cookie-authenticated control port on `127.0.0.1:9051`, and log files.
+- Tor egress probe through `curl --socks5-hostname` against the local Tor SOCKS5 port, separate from the WARP probe.
+- `cfw status` now shows WARP and Tor side by side, including Tor binary, version, listener state, Tor egress IP, and prefs.
+- `cfw status --json` now includes `torInstalled`, `torRunning`, `torEgressIp`, `torSocksPort`, `torControlPort`, `torEnabled`, and a nested `tor` object.
+- `cfw tor rotate` sends `SIGNAL NEWNYM` through the Tor control port (cookie auth), falls back to restarting a cfw-managed Tor process when control auth is unavailable, verifies a changed egress IP, and logs attempts to `tor-rotate.log`.
+- `egress.json` now stores a `tor` section (`enabled`, `port`, `socksPort`, `controlPort`, `managed`, `pid`) alongside the existing WARP prefs.
+- Config keys `torSocksPort` (default `9050`) and `torControlPort` (default `9051`), plus `CFW_TOR`, `CFW_TOR_SOCKS_PORT`, `CFW_TOR_CONTROL_PORT`, and `CFW_TOR_COOKIE_FILE` environment overrides.
+- `doctor`, `help`, and PowerShell completion now cover Tor, including missing-binary install hints for torproject.org.
+- `.gitignore` entries for `target/`, `build/`, `dist/`, and `*.exe`.
+
+### Changed
+- `cfw.ps1` is saved as UTF-8 with BOM and CRLF line endings for Windows PowerShell 5.1 parsing.
+- Bumped version to `1.4.0`.
+
 ## [v1.2.0] - 2026-12-25
 
 ### Added

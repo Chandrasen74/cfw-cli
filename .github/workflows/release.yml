@@ -48,7 +48,7 @@ Priority: optional
 Architecture: all
 Depends: powershell
 Maintainer: Chandrasen74
-Description: Manual egress control CLI for Cloudflare WARP + OpenCode
+Description: Manual egress control CLI for Cloudflare WARP + Tor + OpenCode
 EOF
           dpkg-deb --build "$ROOT" "cfw-cli_${VER}_all.deb"
       - uses: actions/upload-artifact@v4

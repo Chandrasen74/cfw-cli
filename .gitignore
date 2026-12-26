@@ -3,6 +3,10 @@
 *.tmp
 *.log
 backups/
+target/
+build/
+dist/
+*.exe
 __pycache__/
 .DS_Store
 Thumbs.db

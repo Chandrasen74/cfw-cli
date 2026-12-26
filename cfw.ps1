@@ -1,13 +1,14 @@
-<#
+﻿<#
 .SYNOPSIS
     cfw - cfw Code Egress CLI.
 .DESCRIPTION
-    Manual egress control for Cloudflare WARP + OpenCode on Windows, Linux, and macOS.
-    Commands: status, enable, disable, rotate, clear-identity, doctor, version, backup, restore, config, completion, help.
+    Manual egress control for Cloudflare WARP + Tor + OpenCode on Windows, Linux, and macOS.
+    Commands: status, enable, disable, rotate, clear-identity, doctor, version, backup, restore, config, completion, tor (status, enable, disable, rotate), help.
 .NOTES
     Manual only: no auto-rotate, no shell profile hook. WARP install requires confirmation.
+    Tor is optional: cfw runs tor with its own torrc when it starts a managed instance.
     Engine DB path defaults to ~/.local/share/opencode/opencode.db.
-    Optional environment overrides: CFW_WARP_CLI, CFW_DATA_DIR, CFW_ENGINE_HOME.
+    Optional environment overrides: CFW_WARP_CLI, CFW_TOR, CFW_DATA_DIR, CFW_ENGINE_HOME.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -39,19 +40,29 @@ if ($env:CFW_DATA_DIR) {
 $PrefsFile = Join-Path $DataDir 'egress.json'
 $BackupDir = Join-Path $DataDir 'backups'
 $ConfigFile = Join-Path $DataDir 'config.json'
-$script:Version = '1.3.2'
+$TorDir = Join-Path $DataDir 'tor'
+$TorDataDir = Join-Path $TorDir 'data'
+$TorRcFile = Join-Path $TorDir 'torrc'
+$TorDaemonLog = Join-Path $TorDir 'tor.log'
+$TorStdoutLog = Join-Path $TorDir 'tor.stdout.log'
+$TorErrorLog = Join-Path $TorDir 'tor.stderr.log'
+$TorAttemptLog = Join-Path $DataDir 'tor-rotate.log'
+$script:Version = '1.4.0'
 $script:Config = [ordered]@{
     port = 40000
     probeUrl = 'https://cloudflare.com/cdn-cgi/trace'
     maxAttempts = 3
     timeoutSeconds = 8
+    torSocksPort = 9050
+    torControlPort = 9051
 }
+$script:ConfigExplicit = @{}
 if (Test-Path -LiteralPath $ConfigFile -PathType Leaf) {
     try {
         $configFromFile = Get-Content -LiteralPath $ConfigFile -Raw | ConvertFrom-Json
-        foreach ($key in @('port', 'probeUrl', 'maxAttempts', 'timeoutSeconds')) {
+        foreach ($key in @('port', 'probeUrl', 'maxAttempts', 'timeoutSeconds', 'torSocksPort', 'torControlPort')) {
             $property = $configFromFile.PSObject.Properties[$key]
-            if ($null -ne $property) { $script:Config[$key] = $property.Value }
+            if ($null -ne $property) { $script:Config[$key] = $property.Value; $script:ConfigExplicit[$key] = $true }
         }
     } catch { }
 }
@@ -60,6 +71,8 @@ if (-not [int]::TryParse([string]$script:Config.port, [ref]$validatedNumber) -or
 if (-not [int]::TryParse([string]$script:Config.maxAttempts, [ref]$validatedNumber) -or $validatedNumber -lt 1) { $script:Config.maxAttempts = 3 } else { $script:Config.maxAttempts = $validatedNumber }
 if (-not [int]::TryParse([string]$script:Config.timeoutSeconds, [ref]$validatedNumber) -or $validatedNumber -lt 1) { $script:Config.timeoutSeconds = 8 } else { $script:Config.timeoutSeconds = $validatedNumber }
 if (-not [string]$script:Config.probeUrl) { $script:Config.probeUrl = 'https://cloudflare.com/cdn-cgi/trace' }
+if (-not [int]::TryParse([string]$script:Config.torSocksPort, [ref]$validatedNumber) -or $validatedNumber -lt 1 -or $validatedNumber -gt 65535) { $script:Config.torSocksPort = 9050 } else { $script:Config.torSocksPort = $validatedNumber }
+if (-not [int]::TryParse([string]$script:Config.torControlPort, [ref]$validatedNumber) -or $validatedNumber -lt 1 -or $validatedNumber -gt 65535) { $script:Config.torControlPort = 9051 } else { $script:Config.torControlPort = $validatedNumber }
 
 if ($env:CFW_ENGINE_HOME) {
     $EngineHome = $env:CFW_ENGINE_HOME
@@ -614,6 +627,58 @@ function Resolve-WarpCli {
     return $null
 }
 
+function Resolve-Tor {
+    if ($env:CFW_TOR) {
+        $override = $env:CFW_TOR.Trim().Trim('"')
+        if ($override) {
+            if (Test-Path -LiteralPath $override -PathType Leaf) { return (Resolve-Path -LiteralPath $override).Path }
+            $foundOverride = Get-Command $override -ErrorAction SilentlyContinue
+            if ($foundOverride -and $foundOverride.Source) { return $foundOverride.Source }
+        }
+        return $null
+    }
+    $searchPaths = @()
+    if ($script:OnWindows) {
+        foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA, $env:USERPROFILE)) {
+            if (-not $base) { continue }
+            $searchPaths += (Join-Path $base 'Tor Browser\Browser\TorBrowser\Tor\tor.exe')
+            $searchPaths += (Join-Path $base 'Tor Bundle\Browser\TorBrowser\Tor\tor.exe')
+        }
+        $searchPaths += @('C:\Tor\tor.exe')
+    } else {
+        $searchPaths += @('/usr/bin/tor', '/usr/local/bin/tor', '/opt/homebrew/bin/tor', '/opt/local/bin/tor', '/usr/sbin/tor')
+    }
+    foreach ($p in $searchPaths) {
+        if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) { return (Resolve-Path -LiteralPath $p).Path }
+    }
+    foreach ($name in @('tor.exe', 'tor')) {
+        if ($script:OnWindows -and $name -eq 'tor') { continue }
+        $cmd = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmd -and $cmd.Source) { return $cmd.Source }
+    }
+    if ($script:OnWindows) {
+        try {
+            $where = (& where.exe tor.exe 2>$null | Select-Object -First 1)
+            if ($where -and (Test-Path -LiteralPath $where -PathType Leaf)) { return $where }
+        } catch { }
+    }
+    return $null
+}
+
+function Get-TorVersion {
+    param([string]$TorPath)
+    $res = Invoke-External -FilePath $TorPath -Arguments @('--version') -TimeoutSec 8
+    if ($res.StdOut) {
+        $lines = @($res.StdOut -split "\r?\n" | Where-Object { $_.Trim() } | Select-Object -First 1)
+        if ($lines.Count -gt 0) {
+            $first = $lines[0].Trim()
+            if ($first.Length -gt 60) { $first = $first.Substring(0, 60) }
+            return $first
+        }
+    }
+    return 'unknown'
+}
+
 function Resolve-OpenCode {
     foreach ($name in @('opencode', 'opencode.exe', 'opencode.cmd', 'opencode.ps1')) {
         $command = Get-Command -Name $name -CommandType Application,ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -711,6 +776,79 @@ function Save-Prefs {
     $Prefs | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $PrefsFile -Encoding UTF8
 }
 
+function Get-TorPrefs {
+    param($Prefs)
+    $tor = [ordered]@{
+        enabled = $false
+        socksPort = 0
+        port = 0
+        controlPort = 0
+        managed = $false
+        pid = 0
+    }
+    if ($null -eq $Prefs) { return $tor }
+    $raw = $null
+    if ($Prefs -is [System.Collections.IDictionary]) {
+        if ($Prefs.Contains('tor')) { $raw = $Prefs['tor'] }
+    } elseif ($null -ne $Prefs.PSObject.Properties['tor']) {
+        $raw = $Prefs.PSObject.Properties['tor'].Value
+    }
+    if ($null -eq $raw) { return $tor }
+    $readTorField = {
+        param([string]$FieldName)
+        if ($raw -is [System.Collections.IDictionary]) {
+            if ($raw.Contains($FieldName)) { return $raw[$FieldName] }
+        } else {
+            $prop = $raw.PSObject.Properties[$FieldName]
+            if ($null -ne $prop) { return $prop.Value }
+        }
+        return $null
+    }
+    $v = & $readTorField 'enabled'
+    if ($null -ne $v) { $tor.enabled = [bool]$v }
+    $v = & $readTorField 'managed'
+    if ($null -ne $v) { $tor.managed = [bool]$v }
+    $parsed = 0
+    $v = & $readTorField 'pid'
+    if ($null -ne $v -and [int]::TryParse([string]$v, [ref]$parsed) -and $parsed -gt 0) { $tor.pid = $parsed }
+    $v = & $readTorField 'socksPort'
+    if ($null -ne $v -and [int]::TryParse([string]$v, [ref]$parsed) -and $parsed -gt 0 -and $parsed -le 65535) { $tor.socksPort = $parsed }
+    $v = & $readTorField 'port'
+    if ($null -ne $v -and [int]::TryParse([string]$v, [ref]$parsed) -and $parsed -gt 0 -and $parsed -le 65535) { $tor.port = $parsed }
+    $v = & $readTorField 'controlPort'
+    if ($null -ne $v -and [int]::TryParse([string]$v, [ref]$parsed) -and $parsed -gt 0 -and $parsed -le 65535) { $tor.controlPort = $parsed }
+    if ($tor.socksPort -eq 0 -and $tor.port -gt 0) { $tor.socksPort = $tor.port }
+    if ($tor.port -eq 0 -and $tor.socksPort -gt 0) { $tor.port = $tor.socksPort }
+    return $tor
+}
+
+function Get-TorPorts {
+    param($Prefs)
+    $saved = Get-TorPrefs -Prefs $Prefs
+    $socks = 9050
+    $control = 9051
+    if ($saved.socksPort -gt 0) { $socks = [int]$saved.socksPort }
+    if ($saved.controlPort -gt 0) { $control = [int]$saved.controlPort }
+    if ($script:ConfigExplicit.ContainsKey('torSocksPort')) { $socks = [int]$script:Config.torSocksPort }
+    if ($script:ConfigExplicit.ContainsKey('torControlPort')) { $control = [int]$script:Config.torControlPort }
+    return @{ SocksPort = $socks; ControlPort = $control; Saved = $saved }
+}
+
+function Save-TorPrefs {
+    param($Prefs, [hashtable]$Values)
+    $current = Get-TorPrefs -Prefs $Prefs
+    foreach ($name in $Values.Keys) { $current[$name] = $Values[$name] }
+    $current.port = [int]$current.socksPort
+    $Prefs['tor'] = [ordered]@{
+        enabled = [bool]$current.enabled
+        port = [int]$current.port
+        socksPort = [int]$current.socksPort
+        controlPort = [int]$current.controlPort
+        managed = [bool]$current.managed
+        pid = [int]$current.pid
+    }
+}
+
 # ---------------------------------------------------------------------------
 # WARP state helpers
 # ---------------------------------------------------------------------------
@@ -769,18 +907,22 @@ function Invoke-WarpRun {
 function Get-EgressProbe {
     param(
         [int]$Port = 0,
+        [switch]$Tor,
         [switch]$Silent,
         [int]$Indent = 2
     )
     if ($Port -le 0) { $Port = [int]$script:Config.port }
+    $viaName = 'WARP'
+    $viaId = 'warp'
+    if ($Tor) { $viaName = 'Tor'; $viaId = 'tor' }
     $curl = Resolve-Curl
     if (-not $curl) {
         if (-not $Silent) { Write-Step -Kind 'warn' -Text 'curl.exe not found; egress probe skipped' -Indent $Indent }
-        return @{ Ok = $false; Ip = ''; Warp = ''; Error = 'curl.exe not found'; Raw = '' }
+        return @{ Ok = $false; Ip = ''; Warp = ''; Error = 'curl.exe not found'; Raw = ''; Via = $viaId }
     }
     $timeout = [int]$script:Config.timeoutSeconds
     $curlArgs = @('-s', '--max-time', [string]$timeout, '--connect-timeout', '3', '--socks5-hostname', "127.0.0.1:$Port", [string]$script:Config.probeUrl)
-    $res = Invoke-ProcessWithSpinner -FilePath $curl -Arguments $curlArgs -Label 'Probing egress IP through WARP' -DoneLabel 'Egress probe' -TimeoutSec ($timeout + 4) -Indent $Indent -Silent
+    $res = Invoke-ProcessWithSpinner -FilePath $curl -Arguments $curlArgs -Label ('Probing egress IP through {0}' -f $viaName) -DoneLabel ('{0} egress probe' -f $viaName) -TimeoutSec ($timeout + 4) -Indent $Indent -Silent
     $ip = ''
     $warp = ''
     foreach ($line in ($res.StdOut -split "\r?\n")) {
@@ -799,12 +941,20 @@ function Get-EgressProbe {
         if ($ok) {
             $warpLabel = ''
             if ($warp) { $warpLabel = ' (warp {0})' -f $warp }
-            Write-Step -Kind 'ok' -Text ('Egress IP {0}{1}' -f $ip, $warpLabel) -Indent $Indent
+            if ($Tor) {
+                Write-Step -Kind 'ok' -Text ('Tor egress IP {0}{1}' -f $ip, $warpLabel) -Indent $Indent
+            } else {
+                Write-Step -Kind 'ok' -Text ('Egress IP {0}{1}' -f $ip, $warpLabel) -Indent $Indent
+            }
         } else {
-            Write-Step -Kind 'warn' -Text 'Egress probe failed' -Detail $err -Indent $Indent
+            if ($Tor) {
+                Write-Step -Kind 'warn' -Text 'Tor egress probe failed' -Detail $err -Indent $Indent
+            } else {
+                Write-Step -Kind 'warn' -Text 'Egress probe failed' -Detail $err -Indent $Indent
+            }
         }
     }
-    return @{ Ok = [bool]$ok; Ip = $ip; Warp = $warp; Error = $err; Raw = $res.StdOut }
+    return @{ Ok = [bool]$ok; Ip = $ip; Warp = $warp; Error = $err; Raw = $res.StdOut; Via = $viaId }
 }
 
 function Connect-WarpProxy {
@@ -864,6 +1014,258 @@ function Connect-WarpProxy {
     $connected = Wait-Spinner -Label 'Waiting for WARP to connect' -DoneLabel 'Connected to WARP' -TimeoutSec 30 -PollMs 500 -Indent $Indent -Silent:(-not $ShowProgress) -Condition { (Get-WarpState -WarpCli $WarpCli) -eq 'Connected' }
     if (-not $connected) { return $false }
     return $true
+}
+
+# ---------------------------------------------------------------------------
+# Tor helpers: managed daemon, control port, state
+# ---------------------------------------------------------------------------
+
+function Test-TorProcess {
+    param([int]$ProcessId)
+    if ($ProcessId -le 0) { return $false }
+    try {
+        $proc = Get-Process -Id $ProcessId -ErrorAction Stop
+        if ($null -eq $proc) { return $false }
+        return ([string]$proc.ProcessName -match '^(?i)tor$')
+    } catch {
+        return $false
+    }
+}
+
+function Get-TorLogTail {
+    foreach ($logPath in @($TorDaemonLog, $TorErrorLog, $TorStdoutLog)) {
+        if (-not (Test-Path -LiteralPath $logPath -PathType Leaf)) { continue }
+        try {
+            $lines = @(Get-Content -LiteralPath $logPath -Tail 5 -ErrorAction SilentlyContinue | Where-Object { $_.Trim() })
+            if ($lines.Count -gt 0) {
+                $last = $lines[$lines.Count - 1].Trim()
+                if ($last.Length -gt 140) { $last = $last.Substring($last.Length - 140) }
+                return $last
+            }
+        } catch { }
+    }
+    return ''
+}
+
+function Write-TorAttemptLog {
+    param([string]$Message)
+    try {
+        if (-not (Test-Path -LiteralPath $DataDir -PathType Container)) { $null = New-Item -ItemType Directory -Path $DataDir -Force }
+        $stamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+        Add-Content -LiteralPath $TorAttemptLog -Value ('[{0}] {1}' -f $stamp, $Message) -Encoding UTF8
+    } catch { }
+}
+
+function Write-TorConfig {
+    param([int]$SocksPort, [int]$ControlPort)
+    if (-not (Test-Path -LiteralPath $TorDir -PathType Container)) { $null = New-Item -ItemType Directory -Path $TorDir -Force }
+    if (-not (Test-Path -LiteralPath $TorDataDir -PathType Container)) { $null = New-Item -ItemType Directory -Path $TorDataDir -Force }
+    $dataPath = ($TorDataDir -replace '\\', '/')
+    $logPath = ($TorDaemonLog -replace '\\', '/')
+    $lines = @(
+        ('SocksPort 127.0.0.1:{0}' -f $SocksPort)
+        ('ControlPort 127.0.0.1:{0}' -f $ControlPort)
+        'CookieAuthentication 1'
+        'ClientOnly 1'
+        ('DataDirectory "{0}"' -f $dataPath)
+        ('Log notice file "{0}"' -f $logPath)
+    )
+    [System.IO.File]::WriteAllLines($TorRcFile, [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Start-TorManaged {
+    param([string]$TorPath, [int]$SocksPort, [int]$ControlPort)
+    Write-TorConfig -SocksPort $SocksPort -ControlPort $ControlPort
+    $argumentText = ConvertTo-ArgumentString -Arguments @('-f', $TorRcFile)
+    $startParams = @{
+        FilePath = $TorPath
+        ArgumentList = $argumentText
+        WorkingDirectory = $TorDir
+        PassThru = $true
+        ErrorAction = 'Stop'
+    }
+    if ($script:OnWindows) {
+        # Hidden ShellExecute launch without stream redirection keeps a detached tor from
+        # inheriting the caller's stdout pipe handle in Windows PowerShell 5.1, which would
+        # otherwise hold piped cfw output open until tor exits. Tor writes its own tor.log.
+        $startParams.WindowStyle = 'Hidden'
+    } else {
+        $startParams.RedirectStandardOutput = $TorStdoutLog
+        $startParams.RedirectStandardError = $TorErrorLog
+    }
+    try {
+        $proc = Start-Process @startParams
+    } catch {
+        throw ('could not start tor: ' + $_.Exception.Message)
+    }
+    if ($null -eq $proc) { throw 'tor process did not start' }
+    return [int]$proc.Id
+}
+
+function Stop-TorProcess {
+    param([int]$ProcessId, [int]$TimeoutSec = 6)
+    if (-not (Test-TorProcess -ProcessId $ProcessId)) { return $true }
+    try { Stop-Process -Id $ProcessId -Force -ErrorAction Stop } catch { return $false }
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt $TimeoutSec) {
+        if (-not (Test-TorProcess -ProcessId $ProcessId)) { return $true }
+        Start-Sleep -Milliseconds 150
+    }
+    return (-not (Test-TorProcess -ProcessId $ProcessId))
+}
+
+function Restart-TorManaged {
+    param(
+        [int]$OldProcessId,
+        [string]$TorPath,
+        [int]$SocksPort,
+        [int]$ControlPort,
+        [int]$WaitSec = 45
+    )
+    if ($OldProcessId -gt 0 -and (Test-TorProcess -ProcessId $OldProcessId)) {
+        if (-not (Stop-TorProcess -ProcessId $OldProcessId -TimeoutSec 6)) {
+            return @{ Ok = $false; ProcessId = 0; Error = 'could not stop the existing Tor process' }
+        }
+    }
+    $newId = 0
+    try {
+        $newId = Start-TorManaged -TorPath $TorPath -SocksPort $SocksPort -ControlPort $ControlPort
+    } catch {
+        return @{ Ok = $false; ProcessId = 0; Error = $_.Exception.Message }
+    }
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt $WaitSec) {
+        if (Test-TcpPort -HostName '127.0.0.1' -Port $SocksPort -TimeoutMs 300) {
+            return @{ Ok = $true; ProcessId = $newId; Error = '' }
+        }
+        if (-not (Test-TorProcess -ProcessId $newId)) {
+            $tail = Get-TorLogTail
+            if (-not $tail) { $tail = 'tor process exited during startup' }
+            return @{ Ok = $false; ProcessId = 0; Error = $tail }
+        }
+        Start-Sleep -Milliseconds 400
+    }
+    $reason = 'timed out after {0}s waiting for the Tor SOCKS listener' -f $WaitSec
+    $tail = Get-TorLogTail
+    if ($tail) { $reason = $reason + ': ' + $tail }
+    $null = Stop-TorProcess -ProcessId $newId -TimeoutSec 4
+    return @{ Ok = $false; ProcessId = 0; Error = $reason }
+}
+
+function Get-TorState {
+    param([int]$SocksPort = 9050, [int]$ControlPort = 9051)
+    $socksUp = $false
+    $controlUp = $false
+    if ($SocksPort -gt 0) { $socksUp = Test-TcpPort -HostName '127.0.0.1' -Port $SocksPort -TimeoutMs 350 }
+    if ($ControlPort -gt 0) { $controlUp = Test-TcpPort -HostName '127.0.0.1' -Port $ControlPort -TimeoutMs 250 }
+    return @{ Running = ($socksUp -or $controlUp); SocksListening = $socksUp; ControlListening = $controlUp }
+}
+
+function Read-TorControlReply {
+    param($Reader)
+    $lines = @()
+    for ($i = 0; $i -lt 60; $i++) {
+        $line = $null
+        try { $line = $Reader.ReadLine() } catch { return @{ Code = ''; Text = $_.Exception.Message } }
+        if ($null -eq $line) { break }
+        $lines += $line
+        if ($line -match '^\d{3} ') { break }
+    }
+    $code = ''
+    if ($lines.Count -gt 0 -and $lines[$lines.Count - 1] -match '^(\d{3}) ') { $code = $Matches[1] }
+    return @{ Code = $code; Text = ($lines -join ' | ') }
+}
+
+function Get-TorCookieCandidates {
+    $paths = @()
+    if ($env:CFW_TOR_COOKIE_FILE) { $paths += $env:CFW_TOR_COOKIE_FILE.Trim().Trim('"') }
+    $paths += (Join-Path $TorDataDir 'control_auth_cookie')
+    if (-not $script:OnWindows) {
+        $paths += @('/run/tor/control_auth_cookie', '/var/run/tor/control_auth_cookie', '/usr/local/var/run/tor/control_auth_cookie', '/opt/homebrew/var/run/tor/control_auth_cookie', '/opt/local/var/run/tor/control_auth_cookie')
+    }
+    return $paths
+}
+
+function Send-TorNewNym {
+    param([int]$ControlPort = 9051, [int]$TimeoutMs = 3000)
+    $authCandidates = @('')
+    foreach ($cookiePath in @(Get-TorCookieCandidates)) {
+        if (-not $cookiePath) { continue }
+        if (Test-Path -LiteralPath $cookiePath -PathType Leaf) {
+            try {
+                $bytes = [System.IO.File]::ReadAllBytes($cookiePath)
+                if ($bytes.Length -gt 0) {
+                    $hex = ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+                    $authCandidates = @($hex, '')
+                }
+            } catch { }
+            break
+        }
+    }
+    $lastError = 'control port did not accept authentication'
+    foreach ($auth in $authCandidates) {
+        $client = $null
+        try {
+            $client = New-Object System.Net.Sockets.TcpClient
+            $iar = $client.BeginConnect('127.0.0.1', $ControlPort, $null, $null)
+            if (-not $iar.AsyncWaitHandle.WaitOne($TimeoutMs, $false)) {
+                $lastError = 'control port connect timed out'
+                continue
+            }
+            $client.EndConnect($iar)
+            $client.ReceiveTimeout = $TimeoutMs
+            $client.SendTimeout = $TimeoutMs
+            $stream = $client.GetStream()
+            $writer = New-Object System.IO.StreamWriter($stream, (New-Object System.Text.UTF8Encoding($false)))
+            $writer.AutoFlush = $true
+            $writer.NewLine = "`r`n"
+            $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::ASCII)
+            $authCommand = 'AUTHENTICATE'
+            if ($auth) { $authCommand = 'AUTHENTICATE ' + $auth }
+            $writer.WriteLine($authCommand)
+            $reply = Read-TorControlReply -Reader $reader
+            if ($reply.Code -ne '250') {
+                $lastError = 'authentication failed: ' + $reply.Text
+                continue
+            }
+            $writer.WriteLine('SIGNAL NEWNYM')
+            $reply = Read-TorControlReply -Reader $reader
+            if ($reply.Code -eq '250') {
+                try { $writer.WriteLine('QUIT') } catch { }
+                return @{ Ok = $true; Error = '' }
+            }
+            $lastError = 'SIGNAL NEWNYM failed: ' + $reply.Text
+        } catch {
+            $lastError = $_.Exception.Message
+        } finally {
+            if ($client) { try { $client.Close() } catch { } }
+        }
+    }
+    return @{ Ok = $false; Error = $lastError }
+}
+
+function Write-TorMissing {
+    param([string]$Message = 'tor was not found on this machine.')
+    $rows = @(
+        '',
+        @(
+            @{ Text = '  ✗ '; Color = 'Red' },
+            @{ Text = $Message; Color = 'Red' }
+        ),
+        '',
+        @{ Text = '  Install Tor from torproject.org:'; Color = 'Gray' },
+        @{ Text = '    Download: https://www.torproject.org/download/'; Color = 'Cyan' },
+        @{ Text = '    Debian/Ubuntu: sudo apt-get install tor'; Color = 'Cyan' },
+        @{ Text = '    macOS (Homebrew): brew install tor'; Color = 'Cyan' },
+        '',
+        @(
+            @{ Text = '  Then re-run: '; Color = 'DarkGray' },
+            @{ Text = 'cfw tor status'; Color = 'White' }
+        ),
+        ''
+    )
+    Write-Box -Title 'Tor not found' -BorderColor 'Red' -TitleColor 'Red' -Rows $rows
+    Write-Host ''
 }
 
 # ---------------------------------------------------------------------------
@@ -1288,10 +1690,11 @@ function Invoke-OpenCodeInstallPrompt {
 function Invoke-Status {
     param([switch]$Json)
     if ($Json) { return (Invoke-StatusJson) }
-    Write-CommandHeader -Name 'status' -Subtitle 'Current WARP, egress, and local state'
+    Write-CommandHeader -Name 'status' -Subtitle 'Current WARP, Tor, egress, and local state'
     $warp = Resolve-WarpCli
-    if (-not $warp) {
-        if (Invoke-WarpInstallPrompt) { $warp = Resolve-WarpCli } else { return 1 }
+    $torPath = Resolve-Tor
+    if (-not $warp -and -not $torPath) {
+        if (Invoke-WarpInstallPrompt) { $warp = Resolve-WarpCli }
         if (-not $warp) { return 1 }
     }
     $prefs = Load-Prefs
@@ -1303,39 +1706,64 @@ function Invoke-Status {
     if ($script:PortFlagSet) { $port = [int]$script:Config.port }
 
     $versionText = 'unknown'
-    $verRes = Invoke-External -FilePath $warp -Arguments @('--version') -TimeoutSec 8
-    if ($verRes.StdOut) {
-        $verLines = @($verRes.StdOut -split "\r?\n" | Where-Object { $_.Trim() } | Select-Object -First 1)
-        if ($verLines.Count -gt 0) {
-            $candidate = $verLines[0].Trim()
-            $candidate = $candidate -replace '^(?i)warp-cli\s+', ''
-            if ($candidate) { $versionText = $candidate }
-        }
-    }
-
-    $statusRes = Invoke-External -FilePath $warp -Arguments @('status') -TimeoutSec 10
-    $statusRaw = $statusRes.Output
-    $state = ConvertTo-WarpState -Text $statusRaw
+    $state = 'Not installed'
     $network = ''
-    if ($statusRaw -match '(?im)^\s*Network:\s*(.+?)\s*$') { $network = $Matches[1] }
-
-    $listening = Test-TcpPort -HostName '127.0.0.1' -Port $port -TimeoutMs 400
+    $listening = $false
     $probe = @{ Ok = $false; Ip = ''; Warp = ''; Error = '' }
-    if ($listening) { $probe = Get-EgressProbe -Port $port -Silent }
+    if ($warp) {
+        $verRes = Invoke-External -FilePath $warp -Arguments @('--version') -TimeoutSec 8
+        if ($verRes.StdOut) {
+            $verLines = @($verRes.StdOut -split "\r?\n" | Where-Object { $_.Trim() } | Select-Object -First 1)
+            if ($verLines.Count -gt 0) {
+                $candidate = $verLines[0].Trim()
+                $candidate = $candidate -replace '^(?i)warp-cli\s+', ''
+                if ($candidate) { $versionText = $candidate }
+            }
+        }
+
+        $statusRes = Invoke-External -FilePath $warp -Arguments @('status') -TimeoutSec 10
+        $statusRaw = $statusRes.Output
+        $state = ConvertTo-WarpState -Text $statusRaw
+        if ($statusRaw -match '(?im)^\s*Network:\s*(.+?)\s*$') { $network = $Matches[1] }
+
+        $listening = Test-TcpPort -HostName '127.0.0.1' -Port $port -TimeoutMs 400
+        if ($listening) { $probe = Get-EgressProbe -Port $port -Silent }
+    }
 
     $stateInfo = Get-StateDisplay -State $state
     $enabled = [bool]$prefs.enabled
 
+    $torVersion = ''
+    $torPorts = Get-TorPorts -Prefs $prefs
+    $torPrefs = Get-TorPrefs -Prefs $prefs
+    $torSocksPort = [int]$torPorts.SocksPort
+    $torControlPort = [int]$torPorts.ControlPort
+    $torState = @{ Running = $false; SocksListening = $false; ControlListening = $false }
+    $torProbe = @{ Ok = $false; Ip = ''; Warp = ''; Error = '' }
+    if ($torPath) {
+        $torVersion = Get-TorVersion -TorPath $torPath
+        $torState = Get-TorState -SocksPort $torSocksPort -ControlPort $torControlPort
+        if ($torState.SocksListening) { $torProbe = Get-EgressProbe -Port $torSocksPort -Tor -Silent }
+    }
+
     $rows = New-Object 'System.Collections.Generic.List[object]'
     $rows.Add('')
     $rows.Add((New-SectionRow 'WARP ENGINE'))
-    $rows.Add((New-KeyValueRow -Label 'warp-cli' -Value (Format-CompactPath $warp)))
-    $rows.Add((New-KeyValueRow -Label 'version' -Value $versionText))
-    $rows.Add((New-KeyValueRow -Label 'state' -Value @(
-        @{ Text = ($stateInfo.Glyph + ' '); Color = $stateInfo.Color },
-        @{ Text = $state; Color = $stateInfo.Color }
-    )))
-    if ($network) { $rows.Add((New-KeyValueRow -Label 'network' -Value $network)) }
+    if ($warp) {
+        $rows.Add((New-KeyValueRow -Label 'warp-cli' -Value (Format-CompactPath $warp)))
+        $rows.Add((New-KeyValueRow -Label 'version' -Value $versionText))
+        $rows.Add((New-KeyValueRow -Label 'state' -Value @(
+            @{ Text = ($stateInfo.Glyph + ' '); Color = $stateInfo.Color },
+            @{ Text = $state; Color = $stateInfo.Color }
+        )))
+        if ($network) { $rows.Add((New-KeyValueRow -Label 'network' -Value $network)) }
+    } else {
+        $rows.Add((New-KeyValueRow -Label 'warp-cli' -Value @(
+            @{ Text = '○ '; Color = 'Yellow' },
+            @{ Text = 'not found'; Color = 'Yellow' }
+        )))
+        $rows.Add((New-KeyValueRow -Label 'hint' -Value @(@{ Text = 'Install Cloudflare WARP from https://1.1.1.1/'; Color = 'DarkGray' })))
+    }
     $rows.Add('')
     $rows.Add((New-SectionRow 'EGRESS'))
     $rows.Add((New-KeyValueRow -Label 'proxy' -Value ('socks5h://127.0.0.1:{0}' -f $port)))
@@ -1368,6 +1796,67 @@ function Invoke-Status {
             @{ Text = ('not listening on 127.0.0.1:{0}' -f $port); Color = 'Yellow' }
         )))
         $rows.Add((New-KeyValueRow -Label 'egress IP' -Value @(@{ Text = 'unavailable (proxy not connected)'; Color = 'DarkGray' })))
+    }
+    $rows.Add('')
+    $rows.Add((New-SectionRow 'TOR'))
+    if ($torPath) {
+        $torOn = [bool]$torState.Running
+        if ($torOn) {
+            $rows.Add((New-KeyValueRow -Label 'tor' -Value @(
+                @{ Text = '● on'; Color = 'Green' },
+                @{ Text = (' · running on 127.0.0.1:{0}' -f $torSocksPort); Color = 'DarkGray' }
+            )))
+        } else {
+            $rows.Add((New-KeyValueRow -Label 'tor' -Value @(@{ Text = '○ off'; Color = 'Yellow' })))
+        }
+        $rows.Add((New-KeyValueRow -Label 'binary' -Value (Format-CompactPath $torPath)))
+        $rows.Add((New-KeyValueRow -Label 'version' -Value $torVersion))
+        $socksText = 'not listening'
+        $socksColor = 'Yellow'
+        if ($torState.SocksListening) { $socksText = 'listening'; $socksColor = 'Green' }
+        $rows.Add((New-KeyValueRow -Label 'SOCKS5' -Value @(
+            @{ Text = ('socks5h://127.0.0.1:{0}' -f $torSocksPort); Color = 'White' },
+            @{ Text = (' · ' + $socksText); Color = $socksColor }
+        )))
+        $controlText = 'not listening'
+        $controlColor = 'Yellow'
+        if ($torState.ControlListening) { $controlText = 'listening'; $controlColor = 'Green' }
+        $rows.Add((New-KeyValueRow -Label 'control' -Value @(
+            @{ Text = ('127.0.0.1:{0}' -f $torControlPort); Color = 'White' },
+            @{ Text = (' · ' + $controlText); Color = $controlColor }
+        )))
+        if ($torState.SocksListening -and $torProbe.Ok) {
+            $torWarp = 'unknown'
+            if ($torProbe.Warp) { $torWarp = $torProbe.Warp }
+            $rows.Add((New-KeyValueRow -Label 'Tor IP' -Value @(
+                @{ Text = $torProbe.Ip; Color = 'Green' },
+                @{ Text = (' · via tor · warp {0}' -f $torWarp); Color = 'DarkGray' }
+            )))
+        } elseif ($torState.SocksListening) {
+            $rows.Add((New-KeyValueRow -Label 'Tor IP' -Value @(@{ Text = 'probe failed'; Color = 'Yellow' })))
+            if ($torProbe.Error) {
+                $briefTorErr = Get-BriefText -Text $torProbe.Error -MaxLength 48
+                if ($briefTorErr) {
+                    $rows.Add((New-KeyValueRow -Label 'probe' -Value @(@{ Text = $briefTorErr; Color = 'DarkGray' })))
+                }
+            }
+        } else {
+            $rows.Add((New-KeyValueRow -Label 'Tor IP' -Value @(@{ Text = 'unavailable (tor not running)'; Color = 'DarkGray' })))
+        }
+        $torPrefsText = 'disabled'
+        $torPrefsColor = 'Yellow'
+        if ($torPrefs.enabled) { $torPrefsText = 'enabled'; $torPrefsColor = 'Green' }
+        $rows.Add((New-KeyValueRow -Label 'prefs' -Value @(
+            @{ Text = ('tor ' + $torPrefsText); Color = $torPrefsColor },
+            @{ Text = (' · socks port {0}' -f $torSocksPort); Color = 'DarkGray' }
+        )))
+    } else {
+        $rows.Add((New-KeyValueRow -Label 'tor' -Value @(@{ Text = '○ off'; Color = 'Yellow' })))
+        $rows.Add((New-KeyValueRow -Label 'binary' -Value @(@{ Text = 'tor not found'; Color = 'Yellow' })))
+        $rows.Add((New-KeyValueRow -Label 'hint' -Value @(@{ Text = 'Install Tor from https://www.torproject.org/download/'; Color = 'DarkGray' })))
+        if ($torPrefs.enabled) {
+            $rows.Add((New-KeyValueRow -Label 'prefs' -Value @(@{ Text = 'tor enabled in prefs but tor is not installed'; Color = 'Yellow' })))
+        }
     }
     $rows.Add('')
     $rows.Add((New-SectionRow 'LOCAL STATE'))
@@ -1412,12 +1901,21 @@ function Invoke-Status {
 
     $nextCommand = 'cfw enable'
     $nextWhy = 'connect WARP and route through the proxy'
-    if ($state -eq 'Connected' -and $enabled) {
+    if ($warp -and $state -eq 'Connected' -and $enabled) {
         $nextCommand = 'cfw rotate'
-        $nextWhy = 'switch to a fresh egress identity'
-    } elseif ($state -eq 'Connected') {
+        $nextWhy = 'switch to a fresh WARP egress identity'
+    } elseif ($torPath -and $torState.Running -and $torPrefs.enabled) {
+        $nextCommand = 'cfw tor rotate'
+        $nextWhy = 'switch to a new Tor circuit'
+    } elseif ($warp -and $state -eq 'Connected') {
         $nextCommand = 'cfw enable'
         $nextWhy = 'mark egress enabled in prefs'
+    } elseif ($torPath -and $torState.Running) {
+        $nextCommand = 'cfw tor enable'
+        $nextWhy = 'mark Tor egress enabled in prefs'
+    } elseif (-not $warp -and $torPath) {
+        $nextCommand = 'cfw tor enable'
+        $nextWhy = 'start Tor and route through SOCKS5'
     }
     $rows.Add('')
     $rows.Add((New-KeyValueRow -Label 'next' -Value @(
@@ -1537,6 +2035,451 @@ function Invoke-Disable {
     Write-Box -Title 'unset in the engine shell' -Rows $rows
     Write-Host ''
     return 0
+}
+
+function Invoke-TorStatus {
+    Write-CommandHeader -Name 'tor status' -Subtitle 'Tor binary, state, ports, and egress IP through Tor'
+    $torPath = Resolve-Tor
+    if (-not $torPath) {
+        Write-TorMissing
+        return 1
+    }
+    $prefs = Load-Prefs
+    $ports = Get-TorPorts -Prefs $prefs
+    $torPrefs = $ports.Saved
+    $socksPort = [int]$ports.SocksPort
+    $controlPort = [int]$ports.ControlPort
+    $versionText = Get-TorVersion -TorPath $torPath
+    $state = Get-TorState -SocksPort $socksPort -ControlPort $controlPort
+    $probe = @{ Ok = $false; Ip = ''; Warp = ''; Error = '' }
+    if ($state.SocksListening) { $probe = Get-EgressProbe -Port $socksPort -Tor }
+
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    $rows.Add('')
+    $rows.Add((New-SectionRow 'TOR ENGINE'))
+    if ($state.Running) {
+        $rows.Add((New-KeyValueRow -Label 'tor' -Value @(
+            @{ Text = '● on'; Color = 'Green' },
+            @{ Text = ' · running'; Color = 'DarkGray' }
+        )))
+    } else {
+        $rows.Add((New-KeyValueRow -Label 'tor' -Value @(@{ Text = '○ off'; Color = 'Yellow' })))
+    }
+    $rows.Add((New-KeyValueRow -Label 'binary' -Value (Format-CompactPath $torPath)))
+    $rows.Add((New-KeyValueRow -Label 'version' -Value $versionText))
+    $socksText = 'not listening'
+    $socksColor = 'Yellow'
+    if ($state.SocksListening) { $socksText = 'listening'; $socksColor = 'Green' }
+    $rows.Add((New-KeyValueRow -Label 'SOCKS5' -Value @(
+        @{ Text = ('socks5h://127.0.0.1:{0}' -f $socksPort); Color = 'White' },
+        @{ Text = (' · ' + $socksText); Color = $socksColor }
+    )))
+    $controlText = 'not listening'
+    $controlColor = 'Yellow'
+    if ($state.ControlListening) { $controlText = 'listening'; $controlColor = 'Green' }
+    $rows.Add((New-KeyValueRow -Label 'control' -Value @(
+        @{ Text = ('127.0.0.1:{0}' -f $controlPort); Color = 'White' },
+        @{ Text = (' · ' + $controlText); Color = $controlColor }
+    )))
+    $rows.Add('')
+    $rows.Add((New-SectionRow 'TOR EGRESS'))
+    if ($state.SocksListening -and $probe.Ok) {
+        $warpText = 'unknown'
+        if ($probe.Warp) { $warpText = $probe.Warp }
+        $rows.Add((New-KeyValueRow -Label 'Tor IP' -Value @(
+            @{ Text = $probe.Ip; Color = 'Green' },
+            @{ Text = (' · via socks5h://127.0.0.1:{0} · warp {1}' -f $socksPort, $warpText); Color = 'DarkGray' }
+        )))
+    } elseif ($state.SocksListening) {
+        $rows.Add((New-KeyValueRow -Label 'Tor IP' -Value @(@{ Text = 'probe failed'; Color = 'Yellow' })))
+        if ($probe.Error) {
+            $briefErr = Get-BriefText -Text $probe.Error -MaxLength 60
+            if ($briefErr) { $rows.Add((New-KeyValueRow -Label 'probe' -Value @(@{ Text = $briefErr; Color = 'DarkGray' }))) }
+        }
+    } else {
+        $rows.Add((New-KeyValueRow -Label 'Tor IP' -Value @(@{ Text = 'unavailable (tor not running)'; Color = 'DarkGray' })))
+    }
+    $prefsText = 'tor disabled'
+    $prefsColor = 'Yellow'
+    if ($torPrefs.enabled) { $prefsText = 'tor enabled'; $prefsColor = 'Green' }
+    $rows.Add((New-KeyValueRow -Label 'prefs' -Value @(
+        @{ Text = $prefsText; Color = $prefsColor },
+        @{ Text = (' · socks port {0} · control port {1}' -f $socksPort, $controlPort); Color = 'DarkGray' }
+    )))
+    if ($torPrefs.managed -and (Test-TorProcess -ProcessId ([int]$torPrefs.pid))) {
+        $rows.Add((New-KeyValueRow -Label 'process' -Value ('managed by cfw · pid {0}' -f $torPrefs.pid)))
+    } elseif ($state.Running) {
+        $rows.Add((New-KeyValueRow -Label 'process' -Value 'not started by cfw'))
+    }
+    if ($state.Running) {
+        $rows.Add((New-KeyValueRow -Label 'next' -Value @(
+            @{ Text = 'cfw tor rotate'; Color = 'Cyan' },
+            @{ Text = '  request a new Tor circuit'; Color = 'DarkGray' }
+        )))
+    } else {
+        $rows.Add((New-KeyValueRow -Label 'next' -Value @(
+            @{ Text = 'cfw tor enable'; Color = 'Cyan' },
+            @{ Text = '  start Tor and verify egress'; Color = 'DarkGray' }
+        )))
+    }
+    $rows.Add('')
+    Write-Box -Title 'cfw · tor' -Rows $rows
+    Write-Host ''
+    return 0
+}
+
+function Invoke-TorEnable {
+    Write-CommandHeader -Name 'tor enable' -Subtitle 'Start Tor, verify egress through Tor, and save Tor prefs'
+    $torPath = Resolve-Tor
+    if (-not $torPath) {
+        Write-TorMissing
+        return 1
+    }
+    $prefs = Load-Prefs
+    $ports = Get-TorPorts -Prefs $prefs
+    $saved = $ports.Saved
+    $socksPort = [int]$ports.SocksPort
+    $controlPort = [int]$ports.ControlPort
+    if ($socksPort -eq $controlPort) {
+        Write-Step -Kind 'fail' -Text 'Tor SOCKS port and control port must be different'
+        Write-Hint -Text 'Set torSocksPort and torControlPort with "cfw config set".'
+        return 1
+    }
+    $state = Get-TorState -SocksPort $socksPort -ControlPort $controlPort
+    $managed = $false
+    $managedPid = 0
+    $startedByUs = $false
+    if ($state.SocksListening) {
+        Write-Step -Kind 'ok' -Text ('Tor is already listening on 127.0.0.1:{0}' -f $socksPort)
+        if ($saved.managed -and $saved.pid -gt 0 -and (Test-TorProcess -ProcessId ([int]$saved.pid))) {
+            $managed = $true
+            $managedPid = [int]$saved.pid
+            Write-Step -Kind 'info' -Text ('Using the cfw-managed Tor process (pid {0})' -f $managedPid)
+        } else {
+            Write-Step -Kind 'info' -Text 'Tor was not started by cfw; leaving the existing process untouched'
+        }
+    } else {
+        Write-Step -Kind 'info' -Text ('Starting Tor with SOCKS5 on 127.0.0.1:{0} and control port 127.0.0.1:{1}' -f $socksPort, $controlPort)
+        try {
+            $managedPid = Start-TorManaged -TorPath $torPath -SocksPort $socksPort -ControlPort $controlPort
+            $managed = $true
+            $startedByUs = $true
+        } catch {
+            Write-Step -Kind 'fail' -Text 'Could not start Tor' -Detail $_.Exception.Message
+            return 1
+        }
+        $listening = Wait-Spinner -Label ('Waiting for Tor SOCKS listener on 127.0.0.1:{0}' -f $socksPort) -DoneLabel ('Tor SOCKS listener on 127.0.0.1:{0}' -f $socksPort) -TimeoutSec 45 -PollMs 300 -Condition {
+            if (-not (Test-TorProcess -ProcessId $managedPid)) {
+                $tail = Get-TorLogTail
+                if (-not $tail) { $tail = 'tor process exited' }
+                throw $tail
+            }
+            Test-TcpPort -HostName '127.0.0.1' -Port $socksPort -TimeoutMs 300
+        }
+        if (-not $listening) {
+            Write-Step -Kind 'fail' -Text ('Tor did not open SOCKS5 port 127.0.0.1:{0}' -f $socksPort)
+            $tail = Get-TorLogTail
+            if ($tail) { Write-Detail -Text $tail -Indent 6 }
+            Write-Hint -Text ('Check the Tor log: ' + (Format-CompactPath $TorDaemonLog))
+            if ($startedByUs) { $null = Stop-TorProcess -ProcessId $managedPid -TimeoutSec 4 }
+            Write-Hint -Text 'Prefs were not changed.'
+            return 1
+        }
+        Write-Step -Kind 'ok' -Text ('Started Tor (pid {0})' -f $managedPid)
+    }
+
+    $probe = @{ Ok = $false; Ip = ''; Warp = ''; Error = '' }
+    $probeAttempts = 4
+    for ($attempt = 1; $attempt -le $probeAttempts; $attempt++) {
+        $probe = Get-EgressProbe -Port $socksPort -Tor
+        if ($probe.Ok) { break }
+        if ($attempt -lt $probeAttempts) {
+            Write-Step -Kind 'info' -Text ('Tor circuit is not ready (probe {0} of {1}); waiting 4s' -f $attempt, $probeAttempts)
+            Show-Pause -Seconds 4 -Label 'Waiting for Tor to bootstrap'
+        }
+    }
+    if (-not $probe.Ok) {
+        Write-Step -Kind 'fail' -Text 'Tor is listening, but the egress probe through Tor failed'
+        if ($startedByUs) {
+            $null = Stop-TorProcess -ProcessId $managedPid -TimeoutSec 4
+            Write-Hint -Text 'Stopped the Tor process that cfw started.'
+        }
+        Write-Hint -Text 'Prefs were not changed.'
+        return 1
+    }
+
+    $finalPid = 0
+    if ($managed) { $finalPid = $managedPid }
+    try {
+        $prefs = Load-Prefs
+        Save-TorPrefs -Prefs $prefs -Values @{
+            enabled = $true
+            socksPort = $socksPort
+            port = $socksPort
+            controlPort = $controlPort
+            managed = [bool]$managed
+            pid = [int]$finalPid
+        }
+        Save-Prefs -Prefs $prefs
+    } catch {
+        Write-Step -Kind 'fail' -Text 'Could not save prefs' -Detail $_.Exception.Message
+        return 1
+    }
+
+    $proxyUrl = 'socks5h://127.0.0.1:{0}' -f $socksPort
+    $box = New-Object 'System.Collections.Generic.List[object]'
+    $box.Add('')
+    $box.Add((New-SectionRow 'Apply to the engine shell (PowerShell)'))
+    foreach ($name in @('$env:HTTP_PROXY', '$env:HTTPS_PROXY', '$env:ALL_PROXY')) {
+        $box.Add(@(
+            @{ Text = '    '; Color = 'White' },
+            @{ Text = $name.PadRight(16); Color = 'Cyan' },
+            @{ Text = ' = '; Color = 'DarkGray' },
+            @{ Text = ('"' + $proxyUrl + '"'); Color = 'Green' }
+        ))
+    }
+    $box.Add('')
+    $box.Add((New-SectionRow 'Apply to the engine shell (bash)'))
+    foreach ($name in @('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY')) {
+        $box.Add(@(
+            @{ Text = '    '; Color = 'White' },
+            @{ Text = ('export {0}="{1}"' -f $name, $proxyUrl); Color = 'Green' }
+        ))
+    }
+    $box.Add('')
+    $box.Add((New-KeyValueRow -Label 'Tor IP' -Value @(
+        @{ Text = $probe.Ip; Color = 'Green' },
+        @{ Text = ' · via tor'; Color = 'DarkGray' }
+    )))
+    $box.Add((New-KeyValueRow -Label 'Prefs' -Value @(
+        @{ Text = 'tor enabled'; Color = 'Green' },
+        @{ Text = (' · socks port {0} · control port {1}' -f $socksPort, $controlPort); Color = 'DarkGray' }
+    )))
+    $box.Add((New-KeyValueRow -Label 'Prefs file' -Value (Format-CompactPath $PrefsFile)))
+    $box.Add((New-KeyValueRow -Label 'Note' -Value 'WARP and Tor can both stay enabled. Proxy env chooses one egress per shell.'))
+    $box.Add((New-KeyValueRow -Label 'Next' -Value 'Restart the engine manually to pick up the Tor proxy.'))
+    $box.Add('')
+    Write-Host ''
+    Write-Box -Title 'tor enabled' -Rows $box
+    Write-Host ''
+    return 0
+}
+
+function Invoke-TorDisable {
+    Write-CommandHeader -Name 'tor disable' -Subtitle 'Stop cfw-started Tor and mark Tor disabled in prefs'
+    $prefs = Load-Prefs
+    $ports = Get-TorPorts -Prefs $prefs
+    $saved = $ports.Saved
+    $socksPort = [int]$ports.SocksPort
+    $controlPort = [int]$ports.ControlPort
+    $external = $false
+    $stopFailed = $false
+    if ($saved.managed -and $saved.pid -gt 0) {
+        $pidToStop = [int]$saved.pid
+        if (Test-TorProcess -ProcessId $pidToStop) {
+            try {
+                Stop-Process -Id $pidToStop -Force -ErrorAction Stop
+            } catch {
+                Write-Step -Kind 'warn' -Text ('Could not stop Tor process {0}' -f $pidToStop) -Detail $_.Exception.Message
+                $stopFailed = $true
+            }
+            if (-not $stopFailed) {
+                $exited = Wait-Spinner -Label ('Waiting for Tor process {0} to exit' -f $pidToStop) -DoneLabel ('Stopped Tor process {0}' -f $pidToStop) -TimeoutSec 6 -PollMs 150 -Condition { -not (Test-TorProcess -ProcessId $pidToStop) }
+                if (-not $exited) { $stopFailed = $true }
+            }
+        } else {
+            Write-Step -Kind 'info' -Text ('Tor process {0} is not running' -f $pidToStop)
+        }
+    } else {
+        $state = Get-TorState -SocksPort $socksPort -ControlPort $controlPort
+        if ($state.Running) {
+            $external = $true
+            Write-Step -Kind 'warn' -Text 'Tor is running but was not started by cfw; leaving the process running'
+        } else {
+            Write-Step -Kind 'info' -Text 'Tor is not running'
+        }
+    }
+    try {
+        $prefs = Load-Prefs
+        $values = @{ enabled = $false; socksPort = $socksPort; port = $socksPort; controlPort = $controlPort }
+        if (-not $stopFailed) { $values.managed = $false; $values.pid = 0 }
+        Save-TorPrefs -Prefs $prefs -Values $values
+        Save-Prefs -Prefs $prefs
+        Write-Step -Kind 'ok' -Text ('Tor disabled in prefs ({0})' -f (Format-CompactPath $PrefsFile))
+    } catch {
+        Write-Step -Kind 'fail' -Text 'Could not update prefs' -Detail $_.Exception.Message
+        return 1
+    }
+    if ($external) {
+        Write-Step -Kind 'info' -Text 'Stop the existing Tor process from Tor Browser or your service manager if you want it off.'
+    }
+    if ($stopFailed) {
+        Write-Hint -Text 'The managed Tor process is still running; retry "cfw tor disable".'
+        return 1
+    }
+    $rows = @(
+        '',
+        (New-SectionRow 'PowerShell'),
+        @(
+            @{ Text = '    '; Color = 'White' },
+            @{ Text = 'Remove-Item Env:ALL_PROXY, Env:HTTP_PROXY, Env:HTTPS_PROXY -ErrorAction SilentlyContinue'; Color = 'Cyan' }
+        ),
+        '',
+        (New-SectionRow 'bash / sh'),
+        @(
+            @{ Text = '    '; Color = 'White' },
+            @{ Text = 'unset ALL_PROXY HTTP_PROXY HTTPS_PROXY all_proxy http_proxy https_proxy'; Color = 'Cyan' }
+        ),
+        ''
+    )
+    Write-Box -Title 'unset in the engine shell' -Rows $rows
+    Write-Host ''
+    return 0
+}
+
+function Invoke-TorRotate {
+    Write-CommandHeader -Name 'tor rotate' -Subtitle 'Request a new Tor circuit and verify a new egress IP'
+    $torPath = Resolve-Tor
+    if (-not $torPath) {
+        Write-TorMissing
+        return 1
+    }
+    $prefs = Load-Prefs
+    $ports = Get-TorPorts -Prefs $prefs
+    $saved = $ports.Saved
+    $socksPort = [int]$ports.SocksPort
+    $controlPort = [int]$ports.ControlPort
+    $state = Get-TorState -SocksPort $socksPort -ControlPort $controlPort
+    if (-not $state.SocksListening) {
+        Write-Step -Kind 'fail' -Text ('Tor is not running on 127.0.0.1:{0}' -f $socksPort)
+        Write-Hint -Text 'Run "cfw tor enable" first.'
+        return 1
+    }
+    $maxAttempts = [int]$script:Config.maxAttempts
+    if ($maxAttempts -lt 1) { $maxAttempts = 1 }
+    if ($maxAttempts -gt 3) { $maxAttempts = 3 }
+
+    $before = Get-EgressProbe -Port $socksPort -Tor
+    if (-not $before.Ok) {
+        Write-Step -Kind 'fail' -Text 'Current Tor egress probe failed; cannot verify a rotation'
+        Write-Hint -Text 'Check Tor connectivity, then retry "cfw tor rotate".'
+        Write-TorAttemptLog ('rotate: aborted, current egress probe failed ({0})' -f (Get-BriefText -Text $before.Error -MaxLength 80))
+        return 1
+    }
+    Write-Step -Kind 'ok' -Text ('Current Tor egress IP {0}' -f $before.Ip)
+    Write-TorAttemptLog ('rotate: start, current IP {0}, socks 127.0.0.1:{1}, control 127.0.0.1:{2}' -f $before.Ip, $socksPort, $controlPort)
+
+    $managed = [bool]($saved.managed -and $saved.pid -gt 0 -and (Test-TorProcess -ProcessId ([int]$saved.pid)))
+    $managedPid = 0
+    if ($managed) { $managedPid = [int]$saved.pid }
+    $rotated = $false
+    $rotatedAttempt = 0
+    $lastIp = ''
+    $lastError = ''
+
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        Write-AttemptHeader -Attempt $attempt -Total $maxAttempts
+        $signalOk = $false
+        if ($state.ControlListening) {
+            $sig = Send-TorNewNym -ControlPort $controlPort
+            if ($sig.Ok) {
+                Write-Step -Kind 'ok' -Text 'Sent NEWNYM on the Tor control port' -Indent 4
+                $signalOk = $true
+            } else {
+                Write-Step -Kind 'warn' -Text 'Control port NEWNYM failed' -Detail $sig.Error -Indent 4
+            }
+        } else {
+            Write-Step -Kind 'warn' -Text ('Tor control port 127.0.0.1:{0} is not listening' -f $controlPort) -Indent 4
+        }
+        if (-not $signalOk) {
+            if ($managed) {
+                Write-Step -Kind 'info' -Text ('Restarting the cfw-managed Tor process (pid {0})' -f $managedPid) -Indent 4
+                $restart = Restart-TorManaged -OldProcessId $managedPid -TorPath $torPath -SocksPort $socksPort -ControlPort $controlPort
+                if ($restart.Ok) {
+                    $managedPid = [int]$restart.ProcessId
+                    Write-Step -Kind 'ok' -Text ('Tor restarted (pid {0})' -f $managedPid) -Indent 4
+                    $signalOk = $true
+                    try {
+                        $prefsNow = Load-Prefs
+                        Save-TorPrefs -Prefs $prefsNow -Values @{ enabled = $true; socksPort = $socksPort; port = $socksPort; controlPort = $controlPort; managed = $true; pid = $managedPid }
+                        Save-Prefs -Prefs $prefsNow
+                    } catch {
+                        Write-Step -Kind 'warn' -Text 'Restarted Tor, but could not update the saved pid in prefs' -Detail $_.Exception.Message -Indent 4
+                    }
+                    $state = Get-TorState -SocksPort $socksPort -ControlPort $controlPort
+                } else {
+                    $lastError = Get-BriefText -Text $restart.Error -MaxLength 60
+                    if (-not $lastError) { $lastError = 'Tor restart failed' }
+                    Write-Step -Kind 'fail' -Text 'Could not restart Tor' -Detail $lastError -Indent 4
+                    Write-TorAttemptLog ('rotate: attempt {0} failed, restart error: {1}' -f $attempt, $lastError)
+                    break
+                }
+            } else {
+                $lastError = 'control port unavailable and Tor was not started by cfw'
+                Write-Step -Kind 'fail' -Text 'Cannot request a new Tor circuit' -Detail $lastError -Indent 4
+                Write-Hint -Text 'Enable Tor with "cfw tor enable" so cfw can manage the process, or enable ControlPort in your Tor config.' -Indent 4
+                Write-TorAttemptLog ('rotate: attempt {0} failed, {1}' -f $attempt, $lastError)
+                break
+            }
+        }
+        Show-Pause -Seconds 3 -Label 'Waiting for a new Tor circuit' -Indent 4
+        $after = Get-EgressProbe -Port $socksPort -Tor -Silent -Indent 4
+        if ($after.Ok -and $after.Ip -and ($after.Ip -ne $before.Ip)) {
+            $rotated = $true
+            $rotatedAttempt = $attempt
+            $lastIp = $after.Ip
+            Write-Step -Kind 'ok' -Text ('Rotated on attempt {0}. New Tor egress IP {1}' -f $attempt, $after.Ip) -Indent 4
+            Write-TorAttemptLog ('rotate: attempt {0} ok, {1} -> {2}' -f $attempt, $before.Ip, $after.Ip)
+            break
+        }
+        if ($after.Ok) {
+            $lastIp = $after.Ip
+            $lastError = 'egress IP did not change'
+            Write-Step -Kind 'warn' -Text ('Attempt {0} did not change the Tor egress IP (still {1})' -f $attempt, $after.Ip) -Indent 4
+        } else {
+            $lastError = Get-BriefText -Text $after.Error -MaxLength 60
+            if (-not $lastError) { $lastError = 'egress probe failed' }
+            Write-Step -Kind 'warn' -Text ('Attempt {0} could not verify a new egress IP' -f $attempt) -Detail $lastError -Indent 4
+        }
+        Write-TorAttemptLog ('rotate: attempt {0} failed, {1}' -f $attempt, $lastError)
+        if ($attempt -lt $maxAttempts) {
+            Show-Pause -Seconds 8 -Label 'Backing off before next attempt' -Indent 4
+        }
+    }
+
+    $rows = New-Object 'System.Collections.Generic.List[object]'
+    $rows.Add('')
+    if ($rotated) {
+        $rows.Add((New-KeyValueRow -Label 'Result' -Value @(
+            @{ Text = 'rotated'; Color = 'Green' },
+            @{ Text = (' · attempt {0} of {1} · ' -f $rotatedAttempt, $maxAttempts); Color = 'DarkGray' },
+            @{ Text = $before.Ip; Color = 'White' },
+            @{ Text = ' -> '; Color = 'DarkGray' },
+            @{ Text = $lastIp; Color = 'Green' }
+        )))
+    } else {
+        $rows.Add((New-KeyValueRow -Label 'Result' -Value @(
+            @{ Text = 'failed'; Color = 'Red' },
+            @{ Text = (' · ' + $lastError); Color = 'DarkGray' }
+        )))
+    }
+    $rows.Add((New-KeyValueRow -Label 'Via' -Value ('socks5h://127.0.0.1:{0}' -f $socksPort)))
+    $rows.Add((New-KeyValueRow -Label 'Attempt log' -Value (Format-CompactPath $TorAttemptLog)))
+    if ($rotated) {
+        $rows.Add((New-KeyValueRow -Label 'Next' -Value 'Restart the engine manually so it uses the new circuit.'))
+    } else {
+        $rows.Add((New-KeyValueRow -Label 'Next' -Value 'Run "cfw tor status", then retry "cfw tor rotate".'))
+    }
+    $rows.Add('')
+    Write-Host ''
+    if ($rotated) {
+        Write-Box -Title 'tor rotation complete' -Rows $rows
+        Write-Host ''
+        return 0
+    }
+    Write-Box -Title 'tor rotation failed' -BorderColor 'Red' -TitleColor 'Red' -Rows $rows
+    Write-Host ''
+    return 1
 }
 
 function Invoke-Rotate {
@@ -1755,7 +2698,7 @@ function Get-CfwVersion {
         $versionText = (Get-Content -LiteralPath $versionFile -Raw).Trim()
         if ($versionText) { return $versionText }
     }
-    return '1.3.1-dev'
+    return '1.4.0'
 }
 
 function Get-ConfigDefaults {
@@ -1764,6 +2707,8 @@ function Get-ConfigDefaults {
         probeUrl = 'https://cloudflare.com/cdn-cgi/trace'
         maxAttempts = 3
         timeoutSeconds = 8
+        torSocksPort = 9050
+        torControlPort = 9051
     }
 }
 
@@ -1820,10 +2765,34 @@ function Invoke-StatusJson {
     if (Test-Path -LiteralPath $DbFile -PathType Leaf) { try { $dbSize = [long](Get-Item -LiteralPath $DbFile).Length } catch { } }
     $backupCount = 0
     if (Test-Path -LiteralPath $BackupDir -PathType Container) { try { $backupCount = @(Get-ChildItem -LiteralPath $BackupDir -Force -ErrorAction SilentlyContinue).Count } catch { } }
+    $tor = Resolve-Tor
+    $torVersion = ''
+    $torState = @{ Running = $false; SocksListening = $false; ControlListening = $false }
+    $torProbe = @{ Ok = $false; Ip = ''; Warp = ''; Error = '' }
+    $torPorts = Get-TorPorts -Prefs $prefs
+    $torPrefs = Get-TorPrefs -Prefs $prefs
+    if ($tor) {
+        $torVersion = Get-TorVersion -TorPath $tor
+        $torState = Get-TorState -SocksPort ([int]$torPorts.SocksPort) -ControlPort ([int]$torPorts.ControlPort)
+        if ($torState.SocksListening) {
+            $torCurl = Resolve-Curl
+            if ($torCurl) {
+                $torCurlResult = Invoke-External -FilePath $torCurl -Arguments @('-s', '--max-time', [string]$script:Config.timeoutSeconds, '--connect-timeout', '3', '--socks5-hostname', ('127.0.0.1:{0}' -f $torPorts.SocksPort), [string]$script:Config.probeUrl) -TimeoutSec ([int]$script:Config.timeoutSeconds + 3)
+                foreach ($torLine in ($torCurlResult.StdOut -split "\r?\n")) {
+                    if ($torLine -match '^ip=(.+)$') { $torProbe.Ip = $Matches[1].Trim() }
+                    elseif ($torLine -match '^warp=(.+)$') { $torProbe.Warp = $Matches[1].Trim() }
+                }
+                if ($torProbe.Ip) { $torProbe.Ok = $true }
+            }
+        }
+    }
     $nextCommand = 'cfw enable'
     $nextReason = 'connect WARP and route through the proxy'
-    if ($state -eq 'Connected' -and [bool]$prefs.enabled) { $nextCommand = 'cfw rotate'; $nextReason = 'switch to a fresh egress identity' }
-    elseif ($state -eq 'Connected') { $nextReason = 'mark egress enabled in prefs' }
+    if ($warp -and $state -eq 'Connected' -and [bool]$prefs.enabled) { $nextCommand = 'cfw rotate'; $nextReason = 'switch to a fresh WARP egress identity' }
+    elseif ($tor -and $torState.Running -and [bool]$torPrefs.enabled) { $nextCommand = 'cfw tor rotate'; $nextReason = 'switch to a new Tor circuit' }
+    elseif ($warp -and $state -eq 'Connected') { $nextCommand = 'cfw enable'; $nextReason = 'mark egress enabled in prefs' }
+    elseif ($tor -and $torState.Running) { $nextCommand = 'cfw tor enable'; $nextReason = 'mark Tor egress enabled in prefs' }
+    elseif (-not $warp -and $tor) { $nextCommand = 'cfw tor enable'; $nextReason = 'start Tor and route through SOCKS5' }
     $data = [ordered]@{
         warpCli = $warp
         warpVersion = $warpVersion
@@ -1841,6 +2810,27 @@ function Invoke-StatusJson {
         engineHome = $EngineHome
         backupsCount = $backupCount
         backupsDir = $BackupDir
+        torInstalled = [bool]$tor
+        torRunning = [bool]$torState.Running
+        torEgressIp = $torProbe.Ip
+        torSocksPort = [int]$torPorts.SocksPort
+        torControlPort = [int]$torPorts.ControlPort
+        torEnabled = [bool]$torPrefs.enabled
+        tor = [ordered]@{
+            installed = [bool]$tor
+            binary = $tor
+            version = $torVersion
+            running = [bool]$torState.Running
+            socksListening = [bool]$torState.SocksListening
+            controlListening = [bool]$torState.ControlListening
+            socksPort = [int]$torPorts.SocksPort
+            controlPort = [int]$torPorts.ControlPort
+            egressIp = $torProbe.Ip
+            exitWarp = $torProbe.Warp
+            enabled = [bool]$torPrefs.enabled
+            managed = [bool]$torPrefs.managed
+            pid = [int]$torPrefs.pid
+        }
         next = [ordered]@{ command = $nextCommand; reason = $nextReason }
     }
     [Console]::Out.WriteLine(($data | ConvertTo-Json -Depth 8 -Compress))
@@ -1861,6 +2851,25 @@ function Invoke-CfwDoctor {
     } else {
         Write-Step -Kind 'fail' -Text 'WARP CLI not found'
         $failureCount++
+    }
+    $tor = Resolve-Tor
+    if ($tor) {
+        $torVersion = Get-TorVersion -TorPath $tor
+        Write-Step -Kind 'ok' -Text 'Tor installed' -Detail ('{0} · {1}' -f (Format-CompactPath $tor), $torVersion)
+        $okCount++
+        $torPrefsForDoctor = Load-Prefs
+        $torPortsForDoctor = Get-TorPorts -Prefs $torPrefsForDoctor
+        $torStateForDoctor = Get-TorState -SocksPort ([int]$torPortsForDoctor.SocksPort) -ControlPort ([int]$torPortsForDoctor.ControlPort)
+        if ($torStateForDoctor.SocksListening) {
+            Write-Step -Kind 'ok' -Text ('Tor SOCKS5 listener is up on 127.0.0.1:{0}' -f $torPortsForDoctor.SocksPort)
+            $okCount++
+        } else {
+            Write-Step -Kind 'info' -Text ('Tor SOCKS5 listener is not running on 127.0.0.1:{0}' -f $torPortsForDoctor.SocksPort)
+            $okCount++
+        }
+    } else {
+        Write-Step -Kind 'info' -Text 'Tor not found (optional, install from torproject.org)'
+        $okCount++
     }
     $openCode = Resolve-OpenCode
     if ($openCode) {
@@ -1994,27 +3003,32 @@ function Invoke-CfwConfig {
         if ($Arguments.Count -lt 3) { Write-Step -Kind 'fail' -Text 'Usage: cfw config set <key> <value>'; return 1 }
         $key = $Arguments[1]
         $valueText = $Arguments[2]
-        if ($key -notin @('port', 'probeUrl', 'maxAttempts', 'timeoutSeconds')) { Write-Step -Kind 'fail' -Text ('Unknown config key: {0}' -f $key); return 1 }
+        if ($key -notin @('port', 'probeUrl', 'maxAttempts', 'timeoutSeconds', 'torSocksPort', 'torControlPort')) { Write-Step -Kind 'fail' -Text ('Unknown config key: {0}' -f $key); return 1 }
         try {
             if ($key -eq 'probeUrl') { $value = $valueText }
             else {
                 $value = 0
                 if (-not [int]::TryParse($valueText, [ref]$value) -or $value -le 0) { throw 'Value must be a positive integer.' }
-                if ($key -eq 'port' -and $value -gt 65535) { throw 'Port must be between 1 and 65535.' }
+                if ($key -in @('port', 'torSocksPort', 'torControlPort') -and $value -gt 65535) { throw 'Port must be between 1 and 65535.' }
+                if ($key -eq 'torSocksPort' -and $value -eq [int]$script:Config.torControlPort) { throw 'Tor SOCKS port and control port must differ.' }
+                if ($key -eq 'torControlPort' -and $value -eq [int]$script:Config.torSocksPort) { throw 'Tor SOCKS port and control port must differ.' }
             }
             $saved = Get-ConfigDefaults
             if (Test-Path -LiteralPath $ConfigFile -PathType Leaf) {
                 $loaded = Get-Content -LiteralPath $ConfigFile -Raw | ConvertFrom-Json -ErrorAction Stop
-                foreach ($name in @('port', 'probeUrl', 'maxAttempts', 'timeoutSeconds')) { if ($null -ne $loaded.PSObject.Properties[$name]) { $saved[$name] = $loaded.$name } }
+                foreach ($name in @('port', 'probeUrl', 'maxAttempts', 'timeoutSeconds', 'torSocksPort', 'torControlPort')) { if ($null -ne $loaded.PSObject.Properties[$name]) { $saved[$name] = $loaded.$name } }
             }
             $saved[$key] = $value
             Save-CfwConfig -Config $saved
             $script:Config[$key] = $value
+            $script:ConfigExplicit[$key] = $true
             $envName = switch ($key) {
                 'port' { 'CFW_PORT' }
                 'probeUrl' { 'CFW_PROBE_URL' }
                 'maxAttempts' { 'CFW_MAX_ATTEMPTS' }
                 'timeoutSeconds' { 'CFW_TIMEOUT_SECONDS' }
+                'torSocksPort' { 'CFW_TOR_SOCKS_PORT' }
+                'torControlPort' { 'CFW_TOR_CONTROL_PORT' }
             }
             $envOverride = [Environment]::GetEnvironmentVariable($envName)
             if ($envOverride) {
@@ -2035,10 +3049,14 @@ function Get-CfwCompletionScript {
     return @'
 Register-ArgumentCompleter -CommandName cfw,cfw.ps1,cfw.cmd -Native -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
-    $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'help')
+    $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'tor', 'help')
     $flags = @('--json', '--yes', '--help', '-h', '--init')
+    $torSubcommands = @('status', 'enable', 'disable', 'rotate')
     $current = [string]$wordToComplete
-    $candidates = @($commands + $flags) | Where-Object { $_ -like ($current + '*') }
+    $words = @($commandAst.CommandElements | ForEach-Object { [string]$_.Extent.Text })
+    $pool = $commands + $flags
+    if ($words.Count -ge 2 -and $words[1] -eq 'tor') { $pool = $torSubcommands + @('--help') }
+    $candidates = @($pool) | Where-Object { $_ -like ($current + '*') } | Select-Object -Unique
     foreach ($candidate in $candidates) { [System.Management.Automation.CompletionResult]::new($candidate, $candidate, 'ParameterValue', $candidate) }
 }
 '@
@@ -2053,7 +3071,7 @@ function Show-Help {
     $bannerRows = @(
         '',
         @(@{ Text = '  cfw Code Egress CLI'; Color = 'White' }),
-        @(@{ Text = '  Manual egress control for Cloudflare WARP + OpenCode'; Color = 'Gray' }),
+        @(@{ Text = '  Manual egress control for Cloudflare WARP + Tor + OpenCode'; Color = 'Gray' }),
         '',
         @(
             @{ Text = '  '; Color = 'Gray' },
@@ -2067,8 +3085,10 @@ function Show-Help {
             @{ Text = ' · '; Color = 'DarkGray' },
             @{ Text = 'clear-identity'; Color = 'Cyan' },
             @{ Text = ' · '; Color = 'DarkGray' },
-            @{ Text = 'doctor'; Color = 'Cyan' },
-            @{ Text = ' · '; Color = 'DarkGray' },
+            @{ Text = 'doctor'; Color = 'Cyan' }
+        ),
+        @(
+            @{ Text = '  '; Color = 'Gray' },
             @{ Text = 'version'; Color = 'Cyan' },
             @{ Text = ' · '; Color = 'DarkGray' },
             @{ Text = 'backup'; Color = 'Cyan' },
@@ -2077,7 +3097,9 @@ function Show-Help {
             @{ Text = ' · '; Color = 'DarkGray' },
             @{ Text = 'config'; Color = 'Cyan' },
             @{ Text = ' · '; Color = 'DarkGray' },
-            @{ Text = 'completion'; Color = 'Cyan' }
+            @{ Text = 'completion'; Color = 'Cyan' },
+            @{ Text = ' · '; Color = 'DarkGray' },
+            @{ Text = 'tor'; Color = 'Cyan' }
         ),
         ''
     )
@@ -2090,7 +3112,7 @@ function Show-Help {
     Write-Host ''
     Write-SectionLabel 'Commands'
     $commands = @(
-        @('status', 'Show WARP state, egress IP, prefs, and engine DB'),
+        @('status', 'Show WARP and Tor state, egress IPs, prefs, and engine DB'),
         @('enable', 'Connect WARP in proxy mode and save egress prefs'),
         @('disable', 'Mark egress disabled and show unset steps'),
         @('rotate', 'Rotate WARP identity, then purge free identity'),
@@ -2101,6 +3123,7 @@ function Show-Help {
         @('restore', 'Restore files from a named backup folder'),
         @('config', 'Show or edit effective configuration'),
         @('completion', 'Print PowerShell argument completion code'),
+        @('tor', 'Tor subcommands: status, enable, disable, rotate'),
         @('help', 'Show this help')
     )
     foreach ($item in $commands) {
@@ -2130,11 +3153,28 @@ function Show-Help {
     Write-Host '    cfw doctor' -ForegroundColor 'White'
     Write-Host '    cfw backup' -ForegroundColor 'White'
     Write-Host '    cfw config --init' -ForegroundColor 'White'
+    Write-Host '    cfw tor status' -ForegroundColor 'White'
+    Write-Host '    cfw tor enable' -ForegroundColor 'White'
+    Write-Host '    cfw tor disable' -ForegroundColor 'White'
+    Write-Host '    cfw tor rotate' -ForegroundColor 'White'
+    Write-Host ''
+    Write-SectionLabel 'Tor subcommands'
+    $torCommands = @(
+        @('tor status', 'Show Tor binary, version, on/off state, ports, and Tor egress IP'),
+        @('tor enable', 'Start Tor if needed, verify egress through Tor, save prefs, print exports'),
+        @('tor disable', 'Stop cfw-started Tor and mark Tor disabled in prefs'),
+        @('tor rotate', 'Send NEWNYM on the control port and verify a new Tor egress IP')
+    )
+    foreach ($item in $torCommands) {
+        Write-Host ('    {0}' -f $item[0].PadRight(18)) -NoNewline -ForegroundColor 'Cyan'
+        Write-Host $item[1] -ForegroundColor 'Gray'
+    }
     Write-Host ''
     Write-SectionLabel 'Notes'
     Write-Host '    Manual only: no auto-rotate or shell profile hook. WARP and OpenCode installs require confirmation.' -ForegroundColor 'DarkGray'
+    Write-Host '    WARP and Tor can both be enabled. Proxy env chooses one egress per shell, no env changes are saved.' -ForegroundColor 'DarkGray'
     Write-Host '    OpenCode auto-install via npm if missing during rotate or clear-identity.' -ForegroundColor 'DarkGray'
-    Write-Host '    After enable, restart the engine manually to pick up the proxy.' -ForegroundColor 'DarkGray'
+    Write-Host '    After enable or tor enable, restart the engine manually to pick up the proxy.' -ForegroundColor 'DarkGray'
     Write-Host '    Engine DB: ~/.local/share/opencode/opencode.db' -ForegroundColor 'DarkGray'
     Write-Host ''
 }
@@ -2160,17 +3200,27 @@ $positionals = @()
 $script:PortFlagSet = $false
 $script:CliConfigValues = @{}
 
-foreach ($name in @('port', 'probeUrl', 'maxAttempts', 'timeoutSeconds')) {
+foreach ($name in @('port', 'probeUrl', 'maxAttempts', 'timeoutSeconds', 'torSocksPort', 'torControlPort')) {
     $envName = switch ($name) {
         'port' { 'CFW_PORT' }
         'probeUrl' { 'CFW_PROBE_URL' }
         'maxAttempts' { 'CFW_MAX_ATTEMPTS' }
         'timeoutSeconds' { 'CFW_TIMEOUT_SECONDS' }
+        'torSocksPort' { 'CFW_TOR_SOCKS_PORT' }
+        'torControlPort' { 'CFW_TOR_CONTROL_PORT' }
     }
     $envValue = [Environment]::GetEnvironmentVariable($envName)
     if ($envValue) {
-        if ($name -eq 'probeUrl') { $script:Config[$name] = $envValue }
-        else { $parsedValue = 0; if ([int]::TryParse($envValue, [ref]$parsedValue) -and $parsedValue -gt 0) { $script:Config[$name] = $parsedValue } }
+        if ($name -eq 'probeUrl') { $script:Config[$name] = $envValue; $script:ConfigExplicit[$name] = $true }
+        else {
+            $parsedValue = 0
+            $maxAllowed = 0
+            if ($name -in @('port', 'torSocksPort', 'torControlPort')) { $maxAllowed = 65535 }
+            if ([int]::TryParse($envValue, [ref]$parsedValue) -and $parsedValue -gt 0 -and ($maxAllowed -eq 0 -or $parsedValue -le $maxAllowed)) {
+                $script:Config[$name] = $parsedValue
+                $script:ConfigExplicit[$name] = $true
+            }
+        }
     }
 }
 
@@ -2254,6 +3304,26 @@ try {
         }
         'config' { $exitCode = Invoke-CfwConfig -Arguments $positionals }
         'completion' { $exitCode = Invoke-CfwCompletion }
+        'tor' {
+            $torSubcommand = ''
+            if ($positionals.Count -gt 0) { $torSubcommand = ([string]$positionals[0]).ToLowerInvariant() }
+            if ($positionals.Count -gt 1) { throw 'tor accepts one subcommand: status, enable, disable, or rotate' }
+            switch ($torSubcommand) {
+                '' { $exitCode = Invoke-TorStatus }
+                'status' { $exitCode = Invoke-TorStatus }
+                'enable' { $exitCode = Invoke-TorEnable }
+                'disable' { $exitCode = Invoke-TorDisable }
+                'rotate' { $exitCode = Invoke-TorRotate }
+                default {
+                    Write-Host ''
+                    Write-Host '  ✗ ' -NoNewline -ForegroundColor 'Red'
+                    Write-Host ('Unknown tor subcommand: {0}' -f $torSubcommand) -ForegroundColor 'Red'
+                    Write-Host '    Usage: cfw tor <status|enable|disable|rotate>' -ForegroundColor 'DarkGray'
+                    Write-Host ''
+                    $exitCode = 1
+                }
+            }
+        }
         'help' { Show-Help; $exitCode = 0 }
         default {
             Write-Host ''
@@ -2276,10 +3346,14 @@ if ($env:CFW_COMPLETION -ne '0') {
     try {
         Register-ArgumentCompleter -CommandName cfw,cfw.ps1,cfw.cmd -Native -ScriptBlock {
             param($wordToComplete, $commandAst, $cursorPosition)
-            $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'help')
+            $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'tor', 'help')
             $flags = @('--json', '--yes', '--help', '-h', '--init')
+            $torSubcommands = @('status', 'enable', 'disable', 'rotate')
             $current = [string]$wordToComplete
-            $candidates = @($commands + $flags) | Where-Object { $_ -like ($current + '*') }
+            $words = @($commandAst.CommandElements | ForEach-Object { [string]$_.Extent.Text })
+            $pool = $commands + $flags
+            if ($words.Count -ge 2 -and $words[1] -eq 'tor') { $pool = $torSubcommands + @('--help') }
+            $candidates = @($pool) | Where-Object { $_ -like ($current + '*') } | Select-Object -Unique
             foreach ($candidate in $candidates) { [System.Management.Automation.CompletionResult]::new($candidate, $candidate, 'ParameterValue', $candidate) }
         }
     } catch { }
