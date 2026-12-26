@@ -20,6 +20,18 @@ All notable changes to cfw are documented in this file.
 - `cfw.ps1` is saved as UTF-8 with BOM and CRLF line endings for Windows PowerShell 5.1 parsing.
 - Bumped version to `1.4.0`.
 
+### Fixed
+- `cfw tor enable` now verifies that a listener already on the SOCKS port is really Tor (SOCKS5 probe plus control-port authentication or a running cfw-managed pid) before enabling Tor prefs, and rejects unverified listeners with a clear warning and exit 1.
+- Tor SOCKS, Tor control, and WARP proxy ports are cross-checked at startup, in `Get-TorPorts`, and in `cfw config set`; colliding saved config values reset to defaults so saved prefs apply again.
+- Changing Tor ports stops any cfw-managed Tor running on the old ports before starting on the new ports.
+- A control-only Tor listener is no longer counted as running; egress requires the SOCKS5 listener.
+- Control-port rotation tries every existing cookie file instead of stopping at the first one that fails authentication.
+- `cfw tor rotate` no longer requires the Tor binary for external Tor control-port rotation; the binary is only needed for the managed restart fallback.
+- A failed managed Tor restart now marks Tor disabled and clears the saved pid in prefs.
+- Removed the dead `where.exe` discovery fallbacks for Windows PowerShell 5.1.
+- `doctor` accepts PowerShell 5.1+ and the README no longer claims PowerShell 7+ is required.
+- Added Pester tests under `Tests/cfw.tests.ps1`.
+
 ## [v1.2.0] - 2026-12-25
 
 ### Added

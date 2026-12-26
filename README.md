@@ -2,7 +2,7 @@
 
 Manual egress control for Cloudflare WARP + Tor + OpenCode on Windows, Linux, and macOS.
 
-[![PowerShell 7+](https://img.shields.io/badge/PowerShell-7%2B-5391FE?style=flat-square&logo=powershell&logoColor=white)](#requirements)
+[![PowerShell 5.1+](https://img.shields.io/badge/PowerShell-5.1%2B-5391FE?style=flat-square&logo=powershell&logoColor=white)](#requirements)
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-0078D6?style=flat-square)](#requirements)
 [![Cloudflare WARP](https://img.shields.io/badge/Cloudflare%20WARP-proxy%20mode-F38020?style=flat-square&logo=cloudflare&logoColor=white)](#requirements)
 [![Tor optional](https://img.shields.io/badge/Tor-optional%20egress-7D4698?style=flat-square)](#tor-egress)
@@ -21,7 +21,7 @@ Manual egress control for Cloudflare WARP + Tor + OpenCode on Windows, Linux, an
 | [Demo](#demo) | Illustrative terminal output |
 | [What this project does](#what-this-project-does) | Scope of `cfw` and what it deliberately does not do |
 | [Features](#features) | Capabilities at a glance |
-| [Requirements](#requirements) | WARP, optional Tor, OpenCode, PowerShell 7+, curl, and optional Python |
+| [Requirements](#requirements) | WARP, optional Tor, OpenCode, PowerShell 5.1+ (`pwsh` or Windows PowerShell), curl, and optional Python |
 | [Install](#install) | Cloning and running `cfw-install.ps1` |
 | [Quick start](#quick-start) | First commands and the main commands |
 | [Commands](#commands) | Command reference, options, and exit codes |
@@ -72,9 +72,9 @@ Manual egress control for Cloudflare WARP + Tor + OpenCode on Windows, Linux, an
 
 | Requirement | Needed for | Details |
 | --- | --- | --- |
-| Windows, Linux, or macOS | All commands | PowerShell 7+ (`pwsh`) is recommended; the scripts also parse and run in Windows PowerShell 5.1 when saved as UTF-8 with BOM and CRLF. |
+| Windows, Linux, or macOS | All commands | PowerShell 5.1+ (`pwsh` on Windows, Linux, and macOS, or Windows PowerShell 5.1 on Windows). The scripts are kept compatible with both and saved as UTF-8 with BOM and CRLF for Windows PowerShell 5.1. |
 | Cloudflare WARP (`warp-cli`) | WARP commands: `status`, `enable`, `rotate`, `doctor` | If WARP is missing and Tor is also absent, an interactive first run can install it after you confirm: Windows uses `winget install --id Cloudflare.Warp -e --accept-source-agreements --accept-package-agreements`, macOS uses `brew install --cask cloudflare-warp`, and Linux uses `sudo apt-get install -y cloudflare-warp`, `sudo dnf install -y cloudflare-warp`, or `sudo pacman -S --noconfirm cloudflare-warp`, depending on the available package manager. You can also download it from [1.1.1.1](https://1.1.1.1/). Detection checks common platform install locations, then `PATH`. When OpenCode is missing and its engine home does not exist, `rotate` and `clear-identity` also offer the optional npm install after confirmation. |
-| Tor (`tor` / `tor.exe`, optional) | `tor status`, `tor enable`, `tor disable`, `tor rotate`; optional Tor probe in `status` and `doctor` | `cfw` does not download or install Tor. Install it from [torproject.org](https://www.torproject.org/download/) or your package manager. Detection checks `CFW_TOR`, common Tor Browser / Tor Bundle / `C:\Tor` paths on Windows, `/usr/bin/tor`, `/usr/local/bin/tor`, `/opt/homebrew/bin/tor`, `/opt/local/bin/tor`, and `/usr/sbin/tor` on Linux and macOS, then `PATH`. If `tor` is missing, Tor commands print an install hint and exit 1. Default ports are SOCKS5 `9050` and control `9051`. |
+| Tor (`tor` / `tor.exe`, optional) | `tor status`, `tor enable`, `tor disable`, `tor rotate`; optional Tor probe in `status` and `doctor` | `cfw` does not download or install Tor. Install it from [torproject.org](https://www.torproject.org/download/) or your package manager. Detection checks `CFW_TOR`, common Tor Browser / Tor Bundle / `C:\Tor` paths on Windows, `/usr/bin/tor`, `/usr/local/bin/tor`, `/opt/homebrew/bin/tor`, `/opt/local/bin/tor`, and `/usr/sbin/tor` on Linux and macOS, then `PATH`. If `tor` is missing, `tor status` and `tor enable` print an install hint and exit 1; `tor rotate` against an external Tor needs only its control port and cookie. Default ports are SOCKS5 `9050` and control `9051`. |
 | OpenCode (`opencode`) | Diagnostics and optional install | `doctor` and `status` report whether the CLI is on `PATH`. When both the CLI and engine home are missing, interactive `rotate` and `clear-identity` can install it with `npm install -g opencode-ai` after confirmation. In non-interactive use, cfw prints the install command instead. |
 | `curl` | Egress IP probe | Standard `curl` is used on Linux and macOS. On Windows, `curl.exe` is resolved from `PATH` and then `%SystemRoot%\System32\curl.exe`. It probes `https://cloudflare.com/cdn-cgi/trace` through the local WARP proxy or through Tor's SOCKS5 port. |
 | Python 3 (optional) | `opencode.db` purge in `rotate` and `clear-identity` | Only needed when `opencode.db` exists. `cfw` searches for `python3`, `python`, or `py` on `PATH`, plus common platform install locations. Uses only the standard library (`sqlite3`, `json`, `os`, `sys`, `time`). |
@@ -88,7 +88,7 @@ git clone https://github.com/Chandrasen74/cfw-cli.git
 cd cfw-cli
 ```
 
-PowerShell 7+ (`pwsh`) is required on Windows, Linux, and macOS. Run the installer from the repository folder:
+PowerShell 5.1+ is required: use `pwsh` (PowerShell 7+) on Windows, Linux, or macOS, or Windows PowerShell 5.1 on Windows. Run the installer from the repository folder:
 
 ```powershell
 pwsh -NoProfile -File ./cfw-install.ps1
@@ -96,7 +96,7 @@ pwsh -NoProfile -File ./cfw-install.ps1
 
 ### One-line install (no clone)
 
-Download and run the installer in one step (PowerShell 7+):
+Download and run the installer in one step (PowerShell 5.1+):
 
 ```powershell
 irm https://raw.githubusercontent.com/Chandrasen74/cfw-cli/main/cfw-install.ps1 -OutFile $env:TEMP\cfw-install.ps1; irm https://raw.githubusercontent.com/Chandrasen74/cfw-cli/main/cfw.ps1 -OutFile $env:TEMP\cfw.ps1; & $env:TEMP\cfw-install.ps1
@@ -168,8 +168,8 @@ cfw --help
 | `enable` | Ensures a WARP registration exists, switches WARP to proxy mode, sets the proxy port to `40000`, connects, waits up to 30 s for `Connected` and up to 8 s for the local listener, probes the egress IP, saves prefs (`enabled: true`, `port: 40000`), and prints PowerShell export lines. Does not restart the engine. |
 | `disable` | Marks WARP egress disabled in prefs (`enabled: false`) and prints PowerShell and bash unset lines. WARP itself is not disconnected and the saved `tor` prefs are preserved. |
 | `rotate` | Refuses managed registrations. Otherwise runs up to 3 rotation attempts (disconnect, registration delete, registration new, reconnect in proxy mode, verify new egress IP), then purges the free OpenCode identity, and prints a result box. |
-| `tor status` | Read-only. Shows the Tor binary, version from `tor --version`, on/off state from the SOCKS/control listeners, configured ports, prefs, managed pid, and Tor egress IP probed through Tor SOCKS5. Missing Tor prints an install hint and exits 1. |
-| `tor enable` | Starts `tor -f <data dir>\tor\torrc` when Tor is not already listening (managed instance with SOCKS5, cookie-auth control port, and its own data/log files under the cfw data directory), waits for the SOCKS5 listener, verifies egress through Tor, saves `tor.enabled: true`, `tor.port`, `tor.socksPort`, `tor.controlPort`, `tor.managed`, and `tor.pid`, and prints `socks5h://127.0.0.1:9050` exports. Leaves an existing non-cfw Tor process running and untouched. |
+| `tor status` | Read-only. Shows the Tor binary, version from `tor --version`, on/off state (on only when the SOCKS5 listener is up; a control-only listener is not counted as running), configured ports, prefs, managed pid, and Tor egress IP probed through Tor SOCKS5. Missing Tor prints an install hint and exits 1. |
+| `tor enable` | Starts `tor -f <data dir>\tor\torrc` when Tor is not already listening (managed instance with SOCKS5, cookie-auth control port, and its own data/log files under the cfw data directory), waits for the SOCKS5 listener, verifies egress through Tor, saves `tor.enabled: true`, `tor.port`, `tor.socksPort`, `tor.controlPort`, `tor.managed`, and `tor.pid`, and prints `socks5h://127.0.0.1:9050` exports. An existing listener on the SOCKS port is reused only after a SOCKS5 probe and control-port authentication (or a matching running cfw-managed pid) confirm it is Tor; an unverified listener is rejected with exit 1 and prefs are not enabled. A cfw-managed Tor on different ports is stopped before starting on the new ports. |
 | `tor disable` | Stops the Tor process only when `cfw` started it (`managed` and recorded pid). Leaves an external Tor process running with a warning. Saves `tor.enabled: false` and prints PowerShell and bash unset snippets. |
 | `tor rotate` | Sends `SIGNAL NEWNYM` on the Tor control port using cookie authentication; restarts the cfw-managed Tor process as a fallback when control authentication is unavailable; waits for a new circuit, probes the egress IP, retries up to `maxAttempts` (default 3) with backoff, and exits 1 unless the Tor egress IP changed. Logs attempts to `tor-rotate.log`. |
 | `clear-identity` | Purges the free OpenCode identity only (`auth.json` entry and `opencode.db` rows) with backups. |
@@ -286,12 +286,12 @@ cfw tor rotate
 
 | Command | Behavior |
 | --- | --- |
-| `tor status` | Shows the Tor binary, `tor --version` output, running state from the SOCKS5 and control listeners, configured ports, prefs, managed pid, and the Tor egress IP from a probe through Tor SOCKS5. |
-| `tor enable` | If Tor is not already listening on SOCKS5, starts a cfw-managed `tor -f <data dir>\tor\torrc` with SOCKS5 on `127.0.0.1:9050`, control on `127.0.0.1:9051`, cookie authentication, and its own data and log files under the cfw data directory. Waits up to 45 s for the SOCKS listener, probes the egress IP through Tor up to 4 times (4 s apart), saves `tor.enabled: true` plus the ports and managed pid to `egress.json`, and prints PowerShell and bash exports for `socks5h://127.0.0.1:9050`. If Tor is already running, an existing non-cfw process is left untouched and reused. On failure, prefs are not changed and a Tor process started by cfw is stopped. |
+| `tor status` | Shows the Tor binary, `tor --version` output, running state (on only when the SOCKS5 listener is up), configured ports, prefs, managed pid, and the Tor egress IP from a probe through Tor SOCKS5. |
+| `tor enable` | If Tor is not already listening on SOCKS5, starts a cfw-managed `tor -f <data dir>\tor\torrc` with SOCKS5 on `127.0.0.1:9050`, control on `127.0.0.1:9051`, cookie authentication, and its own data and log files under the cfw data directory. Waits up to 45 s for the SOCKS listener, probes the egress IP through Tor up to 4 times (4 s apart), saves `tor.enabled: true` plus the ports and managed pid to `egress.json`, and prints PowerShell and bash exports for `socks5h://127.0.0.1:9050`. If something is already listening on the SOCKS port, cfw probes it through SOCKS5 and confirms it is Tor through control-port authentication or a running cfw-managed pid; an unverified listener is rejected with exit 1 and prefs are not enabled. If a cfw-managed Tor is running on different ports, it is stopped first. On failure, prefs are not enabled and a Tor process started by cfw is stopped. |
 | `tor disable` | Stops Tor only when it is the cfw-managed process (tracked by `managed` and `pid`). An external Tor process is left running with a warning. Saves `tor.enabled: false`, clears the managed record when stopped, and prints PowerShell and bash unset snippets. |
-| `tor rotate` | Requires the Tor SOCKS5 listener and a working current Tor probe, then sends `SIGNAL NEWNYM` on the control port using cookie authentication (`CFW_TOR_COOKIE_FILE`, the managed `control_auth_cookie`, or common system cookie paths). If control authentication fails and Tor is cfw-managed, it restarts the managed Tor process as a fallback. It waits 3 s, probes the new egress IP, retries up to `maxAttempts` (default 3, clamped to 1-3) with 8 s backoff, and succeeds only when the IP differs from the starting IP. Attempts are logged to `tor-rotate.log`. An external Tor process without a usable control port cannot be restarted by cfw. |
+| `tor rotate` | Requires the Tor SOCKS5 listener and a working current Tor probe, then sends `SIGNAL NEWNYM` on the control port using cookie authentication (`CFW_TOR_COOKIE_FILE`, the managed `control_auth_cookie`, or common system cookie paths; every existing cookie file is tried). If control authentication fails and Tor is cfw-managed, it restarts the managed Tor process as a fallback (the Tor binary is only required for this managed restart, not for external Tor control-port rotation) and marks Tor disabled in prefs if the restart fails. It waits 3 s, probes the new egress IP, retries up to `maxAttempts` (default 3, clamped to 1-3) with 8 s backoff, and succeeds only when the IP differs from the starting IP. Attempts are logged to `tor-rotate.log`. An external Tor process without a usable control port cannot be restarted by cfw. |
 
-Tor ports are configurable with `cfw config set torSocksPort <port>` and `cfw config set torControlPort <port>`, or with `CFW_TOR_SOCKS_PORT` and `CFW_TOR_CONTROL_PORT`. Defaults are `9050` and `9051`; the two ports must differ. Saved prefs record the last used ports in `tor.socksPort`, `tor.port`, and `tor.controlPort`.
+Tor ports are configurable with `cfw config set torSocksPort <port>` and `cfw config set torControlPort <port>`, or with `CFW_TOR_SOCKS_PORT` and `CFW_TOR_CONTROL_PORT`. Defaults are `9050` and `9051`; the two Tor ports must differ and must not collide with the WARP proxy port (`40000` by default). `cfw config set` rejects collisions, startup validation resets colliding saved values to defaults so saved prefs apply again, and `Get-TorPorts` rejects any remaining collision with a clear error. Saved prefs record the last used ports in `tor.socksPort`, `tor.port`, and `tor.controlPort`.
 
 After `tor enable`, apply the exports in the shell that starts your engine and restart the engine manually, exactly as with WARP. `cfw` does not change environment variables. WARP and Tor can both be enabled in prefs and run at the same time; the `HTTP_PROXY`, `HTTPS_PROXY`, and `ALL_PROXY` values you export choose the egress for that shell.
 
@@ -429,12 +429,12 @@ The completer suggests cfw commands, common flags, and the `tor` subcommands (`s
 
 ## How it works
 
-1. **Resolve `warp-cli` and `tor`:** `CFW_WARP_CLI` and `CFW_TOR` first, otherwise common platform install folders for WARP and Tor, then `PATH` (and `where.exe` on Windows). Tor is optional; WARP commands require `warp-cli` and Tor commands require `tor`.
+1. **Resolve `warp-cli` and `tor`:** `CFW_WARP_CLI` and `CFW_TOR` first, otherwise common platform install folders for WARP and Tor, then `PATH`. Tor is optional; WARP commands require `warp-cli` and Tor commands require `tor` (except `tor rotate` against an external Tor, which only needs its control port and cookie).
 2. **Read state:** run `warp-cli --version`/`status` and `tor --version`, map WARP state to `Connected`, `Disconnected`, `Connecting`, `Disconnecting`, `Not registered`, or `Unknown`, check WARP's `127.0.0.1:<port>` listener, and check Tor's SOCKS5 and control listeners (default `127.0.0.1:9050` and `127.0.0.1:9051`).
 3. **WARP proxy setup (`enable` and `rotate`):** check registration with `warp-cli registration show`, create one with `warp-cli registration new` when missing, run `warp-cli mode proxy`, `warp-cli proxy port 40000`, and `warp-cli connect`, then wait for WARP to report `Connected` and for the local listener to accept connections.
 4. **Egress probe:** run `curl` (or `curl.exe` on Windows) with `-s --max-time <timeout> --connect-timeout 3 --socks5-hostname 127.0.0.1:<port> <probeUrl>` and parse `ip=` and `warp=` from the response. WARP uses the configured WARP port (`40000`); Tor uses the Tor SOCKS5 port (`9050`).
 5. **WARP rotation:** loop `disconnect`, `registration delete`, `registration new`, proxy setup, and probe until the IP changes or 3 attempts are used.
-6. **Tor lifecycle and rotation:** `tor enable` writes a dedicated `torrc` under the cfw data directory and starts `tor -f <torrc>` detached and hidden on Windows, with output redirected to log files on Linux and macOS, waits for the SOCKS5 listener, and verifies the Tor probe before saving `tor` prefs. `tor disable` stops only the managed pid. `tor rotate` authenticates to the control port with the cookie, sends `SIGNAL NEWNYM`, falls back to restarting the managed Tor process when control authentication fails, and checks that the new probe IP differs from the starting IP.
+6. **Tor lifecycle and rotation:** `tor enable` writes a dedicated `torrc` under the cfw data directory and starts `tor -f <torrc>` detached and hidden on Windows, with output redirected to log files on Linux and macOS, waits for the SOCKS5 listener, verifies any existing SOCKS listener is really Tor (SOCKS5 probe plus control-port authentication or a running cfw-managed pid) before reusing it, stops a cfw-managed Tor on old ports before starting on new ones, and verifies the Tor probe before saving `tor` prefs. Tor SOCKS, Tor control, and WARP proxy ports are cross-checked for collisions at startup, in `Get-TorPorts`, and in `config set`. `tor disable` stops only the managed pid. `tor rotate` authenticates to the control port with any existing cookie candidate, sends `SIGNAL NEWNYM`, falls back to restarting the managed Tor process when control authentication fails, and checks that the new probe IP differs from the starting IP.
 7. **Identity purge:** `auth.json` is backed up and edited in place; `opencode.db` is backed up and cleaned by a temporary Python script using the standard library `sqlite3`. The temporary script is deleted afterwards.
 
 ## Troubleshooting
@@ -494,6 +494,8 @@ These scripts require `warp-cli`, curl (`curl.exe` on Windows), and the OpenCode
 cfw-cli/
 ├── assets/
 │   └── demo.svg
+├── Tests/
+│   └── cfw.tests.ps1
 ├── cfw.ps1
 ├── cfw-install.ps1
 ├── opencode-free.sh
@@ -507,6 +509,7 @@ cfw-cli/
 | File | Purpose |
 | --- | --- |
 | `cfw.ps1` | Main CLI: status, WARP and Tor lifecycle, diagnostic, backup, restore, config, version, completion, and help commands. |
+| `Tests/cfw.tests.ps1` | Pester unit tests for Tor prefs, port collision checks, and control-port rotation. Run with `Invoke-Pester ./Tests/cfw.tests.ps1` from Windows PowerShell 5.1 or PowerShell 7+ with Pester 3.4+. |
 | `VERSION` | Current cfw release version. |
 | `cfw-install.ps1` | Idempotent installer for the `~/.local/bin` shims and platform PATH setup. |
 | `opencode-free.sh` | Linux bash wrapper: auto-rotates WARP egress when OpenCode hits free-tier quota (companion to manual `cfw rotate`). |
