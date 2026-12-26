@@ -2,6 +2,15 @@
 
 All notable changes to cfw are documented in this file.
 
+## [v1.4.1] - 2026-12-26
+
+### Added
+- Auto-install Tor on missing binary: `cfw tor status`, `cfw tor enable`, and `cfw tor rotate` now prompt to install Tor (winget `TorProject.TorBrowser`, Homebrew `tor`, apt/dnf/pacman `tor`) before running, mirroring the WARP install flow.
+- `Get-TorInstallCommands`, `Write-TorMissing` (install-commands list), and `Invoke-TorInstallPrompt` helpers.
+
+### Changed
+- Bumped version to `1.4.1`.
+
 ## [v1.4.0] - 2026-12-26
 
 ### Added

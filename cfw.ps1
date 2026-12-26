@@ -5,7 +5,7 @@
     Manual egress control for Cloudflare WARP + Tor + OpenCode on Windows, Linux, and macOS.
     Commands: status, enable, disable, rotate, clear-identity, doctor, version, backup, restore, config, completion, tor (status, enable, disable, rotate), help.
 .NOTES
-    Manual only: no auto-rotate, no shell profile hook. WARP install requires confirmation.
+    Manual only: no auto-rotate, no shell profile hook. WARP and Tor installs require confirmation.
     Tor is optional: cfw runs tor with its own torrc when it starts a managed instance.
     Engine DB path defaults to ~/.local/share/opencode/opencode.db.
     Optional environment overrides: CFW_WARP_CLI, CFW_TOR, CFW_DATA_DIR, CFW_ENGINE_HOME.
@@ -1293,17 +1293,18 @@ function Write-TorMissing {
             @{ Text = $Message; Color = 'Red' }
         ),
         '',
-        @{ Text = '  Install Tor from torproject.org:'; Color = 'Gray' },
-        @{ Text = '    Download: https://www.torproject.org/download/'; Color = 'Cyan' },
-        @{ Text = '    Debian/Ubuntu: sudo apt-get install tor'; Color = 'Cyan' },
-        @{ Text = '    macOS (Homebrew): brew install tor'; Color = 'Cyan' },
-        '',
-        @(
-            @{ Text = '  Then re-run: '; Color = 'DarkGray' },
-            @{ Text = 'cfw tor status'; Color = 'White' }
-        ),
-        ''
+        @{ Text = '  Install Tor with:'; Color = 'Gray' }
     )
+    foreach ($command in (Get-TorInstallCommands)) {
+        $rows += ,@(@{ Text = ('    ' + $command); Color = 'Cyan' })
+    }
+    $rows += ,@(@{ Text = '  Download: https://www.torproject.org/download/'; Color = 'Cyan' })
+    $rows += ''
+    $rows += ,@(
+        @{ Text = '  Then re-run: '; Color = 'DarkGray' },
+        @{ Text = 'cfw tor status'; Color = 'White' }
+    )
+    $rows += ''
     Write-Box -Title 'Tor not found' -BorderColor 'Red' -TitleColor 'Red' -Rows $rows
     Write-Host ''
 }
@@ -1527,6 +1528,20 @@ function Get-WarpInstallCommands {
     )
 }
 
+function Get-TorInstallCommands {
+    if ($script:OnWindows) {
+        return @('winget install --id TorProject.TorBrowser -e --accept-source-agreements --accept-package-agreements')
+    }
+    if ($script:OnMac) {
+        return @('brew install tor')
+    }
+    return @(
+        'sudo apt-get install -y tor'
+        'sudo dnf install -y tor'
+        'sudo pacman -S --noconfirm tor'
+    )
+}
+
 function Write-WarpMissing {
     param([string]$Message = 'warp-cli was not found on this machine.')
     $rows = @(
@@ -1722,6 +1737,94 @@ function Invoke-OpenCodeInstallPrompt {
     Write-Host '  macOS/Linux: curl -fsSL https://opencode.ai/install | bash' -ForegroundColor 'Cyan'
     Write-Host '  Download: https://github.com/anomalyco/opencode/releases' -ForegroundColor 'Cyan'
     return $false
+}
+
+function Invoke-TorInstallPrompt {
+    if ($env:CFW_TOR) {
+        Write-TorMissing -Message 'CFW_TOR is set, but tor could not be resolved.'
+        return $false
+    }
+    if (-not (Test-InteractiveOutput)) {
+        Write-TorMissing
+        return $false
+    }
+
+    $commands = @(Get-TorInstallCommands)
+    $rows = @('')
+    foreach ($command in $commands) {
+        $rows += ,@(@{ Text = ('  ' + $command); Color = 'Cyan' })
+    }
+    $rows += ,@(@{ Text = '  Download: https://www.torproject.org/download/'; Color = 'Cyan' })
+    $rows += ''
+    Write-Box -Title 'Tor not found' -BorderColor 'Yellow' -TitleColor 'Yellow' -Rows $rows
+    try {
+        $answer = Read-Host 'Install Tor now? [y/N]'
+    } catch {
+        Write-Host ('Could not read install choice: ' + $_.Exception.Message) -ForegroundColor 'Red'
+        return $false
+    }
+    if ($answer -notmatch '^(?i)y$') {
+        Write-Host 'Tor not installed; exiting.' -ForegroundColor 'Yellow'
+        return $false
+    }
+
+    $installer = $null
+    $installerPath = ''
+    $arguments = @()
+    if ($script:OnWindows) {
+        $installer = Get-Command 'winget.exe' -ErrorAction SilentlyContinue
+        if (-not $installer) { $installer = Get-Command 'winget' -ErrorAction SilentlyContinue }
+        if (-not $installer) {
+            Write-Step -Kind 'warn' -Text 'winget was not found; install Tor manually from the download page.'
+            Write-Hint -Text 'https://www.torproject.org/download/'
+            return $false
+        }
+        $arguments = @('install', '--id', 'TorProject.TorBrowser', '-e', '--accept-source-agreements', '--accept-package-agreements')
+    } elseif ($script:OnMac) {
+        $installer = Get-Command 'brew' -ErrorAction SilentlyContinue
+        if (-not $installer) {
+            Write-Step -Kind 'warn' -Text 'Homebrew was not found; download Tor manually.'
+            Write-Hint -Text 'https://www.torproject.org/download/'
+            return $false
+        }
+        $arguments = @('install', 'tor')
+    } else {
+        foreach ($packageManager in @('apt-get', 'dnf', 'pacman')) {
+            $installer = Get-Command $packageManager -ErrorAction SilentlyContinue
+            if ($installer) { break }
+        }
+        if (-not $installer) {
+            Write-Step -Kind 'warn' -Text 'No supported package manager was found; install Tor from torproject.org.'
+            Write-Hint -Text 'https://www.torproject.org/download/'
+            return $false
+        }
+        switch ($installer.Name) {
+            'apt-get' { $arguments = @('apt-get', 'install', '-y', 'tor') }
+            'dnf' { $arguments = @('dnf', 'install', '-y', 'tor') }
+            'pacman' { $arguments = @('pacman', '-S', '--noconfirm', 'tor') }
+        }
+        $installerPath = 'sudo'
+    }
+    if (-not $installerPath) {
+        $installerPath = $installer.Source
+        if (-not $installerPath) { $installerPath = $installer.Name }
+    }
+
+    try {
+        $result = Invoke-ProcessWithSpinner -FilePath $installerPath -Arguments $arguments -Label 'Installing Tor' -DoneLabel 'Tor installer completed' -TimeoutSec 300
+        if ($result.ExitCode -ne 0) {
+            $errorText = [string]$result.Output
+            if (-not $errorText) { $errorText = 'Installer exited with code {0}.' -f $result.ExitCode }
+            Write-Step -Kind 'fail' -Text 'Tor installation failed' -Detail $errorText
+            return $false
+        }
+        if (Resolve-Tor) { return $true }
+        Write-TorMissing -Message 'Tor still not found after installation.'
+        return $false
+    } catch {
+        Write-Step -Kind 'fail' -Text 'Tor installation failed' -Detail $_.Exception.Message
+        return $false
+    }
 }
 # ---------------------------------------------------------------------------
 # Commands
@@ -2081,8 +2184,8 @@ function Invoke-TorStatus {
     Write-CommandHeader -Name 'tor status' -Subtitle 'Tor binary, state, ports, and egress IP through Tor'
     $torPath = Resolve-Tor
     if (-not $torPath) {
-        Write-TorMissing
-        return 1
+        if (Invoke-TorInstallPrompt) { $torPath = Resolve-Tor } else { return 1 }
+        if (-not $torPath) { return 1 }
     }
     $prefs = Load-Prefs
     $ports = Get-TorPorts -Prefs $prefs
@@ -2172,8 +2275,8 @@ function Invoke-TorEnable {
     Write-CommandHeader -Name 'tor enable' -Subtitle 'Start Tor, verify egress through Tor, and save Tor prefs'
     $torPath = Resolve-Tor
     if (-not $torPath) {
-        Write-TorMissing
-        return 1
+        if (Invoke-TorInstallPrompt) { $torPath = Resolve-Tor } else { return 1 }
+        if (-not $torPath) { return 1 }
     }
     $prefs = Load-Prefs
     try {
@@ -2444,6 +2547,11 @@ function Invoke-TorDisable {
 function Invoke-TorRotate {
     Write-CommandHeader -Name 'tor rotate' -Subtitle 'Request a new Tor circuit and verify a new egress IP'
     $prefs = Load-Prefs
+    $torPath = Resolve-Tor
+    if (-not $torPath) {
+        if (Invoke-TorInstallPrompt) { $torPath = Resolve-Tor } else { return 1 }
+        if (-not $torPath) { return 1 }
+    }
     try {
         $ports = Get-TorPorts -Prefs $prefs
     } catch {
