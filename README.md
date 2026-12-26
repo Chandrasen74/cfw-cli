@@ -12,7 +12,7 @@ Manual egress control for Cloudflare WARP + Tor + OpenCode on Windows, Linux, an
 
 ![cfw CLI demo](assets/demo.svg)
 
-*Illustrative terminal output with fictional example values.*
+*Illustrative terminal output with fictional example values. Shows the combined WARP + Tor `cfw status`, `cfw rotate` rotating both engines (with `Via (warp)` and `Via (tor)`), and `cfw opencode restart`.*
 
 ## Contents
 
@@ -57,12 +57,14 @@ Manual egress control for Cloudflare WARP + Tor + OpenCode on Windows, Linux, an
 - Colored, boxed output with spinners during waits in interactive terminals (plain polling when output is redirected)
 - `status` table and JSON status output: WARP engine, Tor engine, egress proxy and IPs, local state, and a suggested next command
 - Optional `tor status`, `tor enable`, `tor disable`, and `tor rotate` commands with managed `torrc`, cookie-auth control port, NEWNYM rotation, restart fallback, and attempt log
+- `warp status`, `warp enable`, `warp disable`, and `warp rotate` subcommands mirroring `tor`
+- `opencode start`, `opencode stop`, and `opencode restart` subcommands to stop/start the OpenCode server (so the engine picks up proxy/identity changes)
 - `doctor` diagnostics for WARP, Tor, OpenCode, curl, Python, local files, data directory access, and proxy port
 - Timestamped `backup` and confirmation-protected `restore` for engine auth and database files
 - Configurable port, probe URL, rotation attempts, probe timeout, and Tor SOCKS/control ports
-- PowerShell argument completion script through `cfw completion`, including Tor subcommands
+- PowerShell argument completion script through `cfw completion`, including Tor, warp, and opencode subcommands
 - `enable` / `disable` lifecycle: WARP registration, proxy mode, proxy port, connection checks, saved prefs, and PowerShell / bash export and unset snippets
-- `rotate`: refuses managed registrations, runs up to 3 rotation attempts with backoff, and verifies the egress IP changed
+- `rotate`: refuses managed registrations, runs up to 3 rotation attempts with backoff, verifies the egress IP changed, and (when Tor is running) also rotates Tor, reporting both WARP and Tor results side by side
 - Free identity purge for `auth.json` and `opencode.db` (via Python `sqlite3`) with timestamped backups
 - Environment overrides for the WARP binary, Tor binary, Tor cookie file, data folder, and engine home
 - Idempotent installer: safe to re-run after moving the folder
@@ -265,7 +267,7 @@ Colors are omitted here; in an interactive terminal the border, glyphs, and valu
 
 ## After enable: apply the proxy to your engine
 
-`enable` saves prefs and prints these exports. It does not modify environment variables and does not restart the engine. Apply them in the shell that runs the engine, then restart the engine manually so it picks up the proxy.
+`enable` saves prefs and prints these exports. It does not modify environment variables and does not restart the engine. Apply them in the shell that runs the engine, then restart the engine so it picks up the proxy. To restart the engine (and have cfw stop and start the OpenCode server for you), use `cfw opencode restart`. After `cfw rotate`, run `cfw opencode restart` so the engine picks up the new WARP/Tor egress.
 
 PowerShell:
 
