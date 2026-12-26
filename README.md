@@ -365,7 +365,7 @@ export ALL_PROXY="socks5h://127.0.0.1:9050"
 
 ## Version
 
-`cfw version` prints the version from the repository's `VERSION` file, plus the current platform and PowerShell version. If the `VERSION` file is absent or empty, the command reports `1.4.0`. Use `cfw --version`, `cfw -version`, or `cfw -v` for the same output.
+`cfw version` prints the version from the repository's `VERSION` file, plus the current platform and PowerShell version. If the `VERSION` file is absent or empty, the command reports `1.7.1` (the built-in fallback). Use `cfw --version`, `cfw -version`, or `cfw -v` for the same output.
 
 ## Backup and restore
 

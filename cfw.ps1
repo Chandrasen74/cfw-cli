@@ -47,7 +47,7 @@ $TorDaemonLog = Join-Path $TorDir 'tor.log'
 $TorStdoutLog = Join-Path $TorDir 'tor.stdout.log'
 $TorErrorLog = Join-Path $TorDir 'tor.stderr.log'
 $TorAttemptLog = Join-Path $DataDir 'tor-rotate.log'
-$script:Version = '1.4.0'
+$script:Version = '1.7.1'
 $script:Config = [ordered]@{
     port = 40000
     probeUrl = 'https://cloudflare.com/cdn-cgi/trace'
@@ -3120,7 +3120,7 @@ function Get-CfwVersion {
         $versionText = (Get-Content -LiteralPath $versionFile -Raw).Trim()
         if ($versionText) { return $versionText }
     }
-    return '1.4.0'
+    return '1.7.1'
 }
 
 function Get-ConfigDefaults {
