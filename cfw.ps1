@@ -2725,6 +2725,7 @@ function Invoke-Rotate {
     }
     $port = [int]$script:Config.port
     $maxAttempts = [int]$script:Config.maxAttempts
+    $prefs = Load-Prefs
 
     # Managed registrations are never rotated
     $reg = Get-WarpRegistration -WarpCli $warp
@@ -2831,6 +2832,126 @@ function Invoke-Rotate {
         }
     }
 
+    # --- Tor rotation (if Tor is installed and running) ---
+    $torRotated = $false
+    $torFromIp = ''
+    $torToIp = ''
+    $torAttempt = 0
+    $torLastError = ''
+    $torVia = ''
+    $torSkipped = $false
+
+    $torPathCheck = Resolve-Tor
+    if (-not $torPathCheck) {
+        $torSkipped = $true
+        $torLastError = 'Tor is not installed; skipping Tor rotation'
+    } else {
+        try {
+            $tports = Get-TorPorts -Prefs $prefs
+        } catch {
+            $torSkipped = $true
+            $torLastError = $_.Exception.Message
+        }
+        if (-not $torSkipped) {
+            $tsaved = $tports.Saved
+            $tsocks = [int]$tports.SocksPort
+            $tcontrol = [int]$tports.ControlPort
+            $tstate = Get-TorState -SocksPort $tsocks -ControlPort $tcontrol
+            if (-not $tstate.SocksListening) {
+                $torSkipped = $true
+                $torLastError = ('Tor is not listening on 127.0.0.1:{0}; run "cfw tor enable" first' -f $tsocks)
+            } else {
+                $tbefore = Get-EgressProbe -Port $tsocks -Tor
+                if (-not $tbefore.Ok) {
+                    $torSkipped = $true
+                    $torLastError = 'Current Tor egress probe failed; skipping Tor rotation'
+                } else {
+                    $torFromIp = $tbefore.Ip
+                    $torVia = ('socks5h://127.0.0.1:{0}' -f $tsocks)
+                    $tmaxAttempts = [int]$script:Config.maxAttempts
+                    if ($tmaxAttempts -lt 1) { $tmaxAttempts = 1 }
+                    if ($tmaxAttempts -gt 3) { $tmaxAttempts = 3 }
+
+                    $tmanaged = [bool]($tsaved.managed -and $tsaved.pid -gt 0 -and (Test-TorProcess -ProcessId ([int]$tsaved.pid)))
+                    $tmanagedPid = 0
+                    if ($tmanaged) { $tmanagedPid = [int]$tsaved.pid }
+                    $ttorPath = $null
+
+                    for ($tattempt = 1; $tattempt -le $tmaxAttempts; $tattempt++) {
+                        Write-AttemptHeader -Attempt $tattempt -Total $tmaxAttempts -Indent 4
+                        $tsigOk = $false
+                        if ($tstate.ControlListening) {
+                            $tsig = Send-TorNewNym -ControlPort $tcontrol
+                            if ($tsig.Ok) {
+                                Write-Step -Kind 'ok' -Text 'Sent NEWNYM on the Tor control port' -Indent 8
+                                $tsigOk = $true
+                            } else {
+                                Write-Step -Kind 'warn' -Text 'Control port NEWNYM failed' -Detail $tsig.Error -Indent 8
+                            }
+                        } else {
+                            Write-Step -Kind 'warn' -Text ('Tor control port 127.0.0.1:{0} is not listening' -f $tcontrol) -Indent 8
+                        }
+                        if (-not $tsigOk) {
+                            if ($tmanaged) {
+                                if (-not $ttorPath) { $ttorPath = Resolve-Tor }
+                                if (-not $ttorPath) {
+                                    $torLastError = 'tor binary not found; cannot restart the cfw-managed Tor process'
+                                    Write-Step -Kind 'fail' -Text 'Cannot restart Tor' -Detail $torLastError -Indent 8
+                                    break
+                                }
+                                Write-Step -Kind 'info' -Text ('Restarting the cfw-managed Tor process (pid {0})' -f $tmanagedPid) -Indent 8
+                                $trestart = Restart-TorManaged -OldProcessId $tmanagedPid -TorPath $ttorPath -SocksPort $tsocks -ControlPort $tcontrol
+                                if ($trestart.Ok) {
+                                    $tmanagedPid = [int]$trestart.ProcessId
+                                    Write-Step -Kind 'ok' -Text ('Tor restarted (pid {0})' -f $tmanagedPid) -Indent 8
+                                    $tsigOk = $true
+                                    try {
+                                        $tprefsNow = Load-Prefs
+                                        Save-TorPrefs -Prefs $tprefsNow -Values @{ enabled = $true; socksPort = $tsocks; port = $tsocks; controlPort = $tcontrol; managed = $true; pid = $tmanagedPid }
+                                        Save-Prefs -Prefs $tprefsNow
+                                    } catch {
+                                        Write-Step -Kind 'warn' -Text 'Restarted Tor, but could not update the saved pid in prefs' -Detail $_.Exception.Message -Indent 8
+                                    }
+                                    $tstate = Get-TorState -SocksPort $tsocks -ControlPort $tcontrol
+                                } else {
+                                    $torLastError = Get-BriefText -Text $trestart.Error -MaxLength 60
+                                    if (-not $torLastError) { $torLastError = 'Tor restart failed' }
+                                    Write-Step -Kind 'fail' -Text 'Could not restart Tor' -Detail $torLastError -Indent 8
+                                    break
+                                }
+                            } else {
+                                $torLastError = 'control port unavailable and Tor was not started by cfw'
+                                Write-Step -Kind 'fail' -Text 'Cannot request a new Tor circuit' -Detail $torLastError -Indent 8
+                                break
+                            }
+                        }
+                        Show-Pause -Seconds 3 -Label 'Waiting for a new Tor circuit' -Indent 8
+                        $tafter = Get-EgressProbe -Port $tsocks -Tor -Silent -Indent 8
+                        if ($tafter.Ok -and $tafter.Ip -and ($tafter.Ip -ne $torFromIp)) {
+                            $torRotated = $true
+                            $torAttempt = $tattempt
+                            $torToIp = $tafter.Ip
+                            Write-Step -Kind 'ok' -Text ('Rotated on attempt {0}. New Tor egress IP {1}' -f $tattempt, $tafter.Ip) -Indent 8
+                            break
+                        }
+                        if ($tafter.Ok) {
+                            $torToIp = $tafter.Ip
+                            $torLastError = 'egress IP did not change'
+                            Write-Step -Kind 'warn' -Text ('Attempt {0} did not change the Tor egress IP (still {1})' -f $tattempt, $tafter.Ip) -Indent 8
+                        } else {
+                            $torLastError = Get-BriefText -Text $tafter.Error -MaxLength 60
+                            if (-not $torLastError) { $torLastError = 'egress probe failed' }
+                            Write-Step -Kind 'warn' -Text ('Attempt {0} could not verify a new Tor egress IP' -f $tattempt) -Detail $torLastError -Indent 8
+                        }
+                        if ($tattempt -lt $tmaxAttempts) {
+                            Show-Pause -Seconds 8 -Label 'Backing off before next attempt' -Indent 8
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Write-Host ''
     Write-SectionLabel 'Free identity purge'
     Write-Host ''
@@ -2840,20 +2961,34 @@ function Invoke-Rotate {
 
     $rows = New-Object 'System.Collections.Generic.List[object]'
     $rows.Add('')
-    if ($rotated) {
+    $resultLabel = 'rotated'
+    $resultColor = 'Green'
+    $resultDetail = ''
+    if (-not $rotated) {
+        $resultLabel = ('failed after {0} attempts' -f $maxAttempts)
+        $resultColor = 'Red'
+        $resultDetail = (' · ' + $lastError)
+    } elseif ($torRotated) {
+        $resultDetail = (' · attempt {0} of {1} · warp {2} -> {3}' -f $rotatedAttempt, $maxAttempts, $fromIp, $lastIp) + ' · tor ' + $torFromIp + ' -> ' + $torToIp
+    } elseif ($torSkipped) {
         $fromIp = 'unknown'
         if ($before.Ok) { $fromIp = $before.Ip }
-        $rows.Add((New-KeyValueRow -Label 'Result' -Value @(
-            @{ Text = 'rotated'; Color = 'Green' },
-            @{ Text = (' · attempt {0} of {1} · ' -f $rotatedAttempt, $maxAttempts); Color = 'DarkGray' },
-            @{ Text = $fromIp; Color = 'White' },
-            @{ Text = ' -> '; Color = 'DarkGray' },
-            @{ Text = $lastIp; Color = 'Green' }
-        )))
+        $resultDetail = (' · attempt {0} of {1} · warp {2} -> {3}' -f $rotatedAttempt, $maxAttempts, $fromIp, $lastIp) + ' · tor skipped (' + $torLastError + ')'
     } else {
-        $rows.Add((New-KeyValueRow -Label 'Result' -Value @(
-            @{ Text = ('failed after {0} attempts' -f $maxAttempts); Color = 'Red' },
-            @{ Text = (' · ' + $lastError); Color = 'DarkGray' }
+        $fromIp = 'unknown'
+        if ($before.Ok) { $fromIp = $before.Ip }
+        $resultDetail = (' · attempt {0} of {1} · warp {2} -> {3} · tor failed (' + $torLastError + ')' -f $rotatedAttempt, $maxAttempts, $fromIp, $lastIp)
+    }
+    $rows.Add((New-KeyValueRow -Label 'Result' -Value @(
+        @{ Text = $resultLabel; Color = $resultColor },
+        @{ Text = $resultDetail; Color = 'DarkGray' }
+    )))
+    $rows.Add((New-KeyValueRow -Label 'Via (warp)' -Value ('socks5h://127.0.0.1:{0}' -f $port)))
+    if (-not $torSkipped) {
+        $rows.Add((New-KeyValueRow -Label 'Via (tor)' -Value $torVia))
+        $rows.Add((New-KeyValueRow -Label 'Tor attempt' -Value @(
+            @{ Text = ($torAttempt); Color = if ($torRotated) { 'Green' } else { 'Yellow' } },
+            @{ Text = (' of ' + $maxAttempts); Color = 'DarkGray' }
         )))
     }
     if ($purge.DbStatus -eq 'purged') {

@@ -2,6 +2,14 @@
 
 All notable changes to cfw are documented in this file.
 
+## [v1.6.0] - 2026-12-26
+
+### Added
+- `cfw rotate` now also rotates Tor when Tor is installed and listening: requests a new Tor circuit (NEWNYM, with managed Tor restart fallback) and reports both WARP and Tor results side by side (`Via (warp)`, `Via (tor)`, `Tor attempt`).
+
+### Changed
+- Bumped version to `1.6.0`.
+
 ## [v1.5.0] - 2026-12-26
 
 ### Added
