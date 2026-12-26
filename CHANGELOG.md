@@ -2,6 +2,15 @@
 
 All notable changes to cfw are documented in this file.
 
+## [v1.7.0] - 2026-12-26
+
+### Added
+- `cfw opencode` subcommand group: `cfw opencode start`, `cfw opencode stop`, `cfw opencode restart` to manage the OpenCode server process (stop then restart so the engine picks up proxy/identity changes).
+- Argument completion for `opencode` subcommands (`start`, `stop`, `restart`).
+
+### Changed
+- Bumped version to `1.7.0`.
+
 ## [v1.6.0] - 2026-12-26
 
 ### Added

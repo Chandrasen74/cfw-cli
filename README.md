@@ -162,6 +162,14 @@ cfw warp disable
 cfw warp rotate
 ```
 
+OpenCode subcommands:
+
+```powershell
+cfw opencode start
+cfw opencode stop
+cfw opencode restart
+```
+
 ## Commands
 
 Usage:
@@ -185,6 +193,9 @@ cfw --help
 | `tor enable` | Starts `tor -f <data dir>\tor\torrc` when Tor is not already listening (managed instance with SOCKS5, cookie-auth control port, and its own data/log files under the cfw data directory), waits for the SOCKS5 listener, verifies egress through Tor, saves `tor.enabled: true`, `tor.port`, `tor.socksPort`, `tor.controlPort`, `tor.managed`, and `tor.pid`, and prints `socks5h://127.0.0.1:9050` exports. An existing listener on the SOCKS port is reused only after a SOCKS5 probe and control-port authentication (or a matching running cfw-managed pid) confirm it is Tor; an unverified listener is rejected with exit 1 and prefs are not enabled. A cfw-managed Tor on different ports is stopped before starting on the new ports. |
 | `tor disable` | Stops the Tor process only when `cfw` started it (`managed` and recorded pid). Leaves an external Tor process running with a warning. Saves `tor.enabled: false` and prints PowerShell and bash unset snippets. |
 | `tor rotate` | Sends `SIGNAL NEWNYM` on the Tor control port using cookie authentication; restarts the cfw-managed Tor process as a fallback when control authentication is unavailable; waits for a new circuit, probes the egress IP, retries up to `maxAttempts` (default 3) with backoff, and exits 1 unless the Tor egress IP changed. Logs attempts to `tor-rotate.log`. |
+| `opencode start` | Starts the OpenCode server process. |
+| `opencode stop` | Stops the running OpenCode server process (`opencode.exe` / `opencode`). |
+| `opencode restart` | Stops and restarts the OpenCode server. |
 | `clear-identity` | Purges the free OpenCode identity only (`auth.json` entry and `opencode.db` rows) with backups. |
 | `doctor` | Checks PowerShell/platform, WARP, Tor (optional), curl, Python, data directory write access, prefs JSON, engine DB readability, proxy port, and backups. Exits 1 only when WARP or curl is missing. |
 | `version` | Prints the cfw version, platform, and PowerShell version. `--version`, `-version`, and `-v` are aliases. |

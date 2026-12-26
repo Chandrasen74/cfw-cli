@@ -3,7 +3,7 @@
     cfw - cfw Code Egress CLI.
 .DESCRIPTION
     Manual egress control for Cloudflare WARP + Tor + OpenCode on Windows, Linux, and macOS.
-    Commands: status, enable, disable, rotate, clear-identity, doctor, version, backup, restore, config, completion, tor (status, enable, disable, rotate), warp (status, enable, disable, rotate), help.
+    Commands: status, enable, disable, rotate, clear-identity, doctor, version, backup, restore, config, completion, tor (status, enable, disable, rotate), warp (status, enable, disable, rotate), opencode (start, stop, restart), help.
 .NOTES
     Manual only: no auto-rotate, no shell profile hook. WARP and Tor installs require confirmation.
     Tor is optional: cfw runs tor with its own torrc when it starts a managed instance.
@@ -1745,6 +1745,65 @@ function Invoke-OpenCodeInstallPrompt {
     return $false
 }
 
+function Invoke-OpencodeStop {
+    Write-CommandHeader -Name 'opencode stop' -Subtitle 'Stop the running OpenCode server process'
+    $stopped = $false
+    foreach ($procName in @('opencode', 'opencode.exe')) {
+        $procs = Get-Process -Name $procName -ErrorAction SilentlyContinue
+        foreach ($p in $procs) {
+            try {
+                Stop-Process -Id $p.Id -Force -ErrorAction Stop
+                Write-Step -Kind 'ok' -Text ('Stopped {0} (pid {1})' -f $procName, $p.Id)
+                $stopped = $true
+            } catch {
+                Write-Step -Kind 'warn' -Text ('Could not stop {0} (pid {1})' -f $procName, $p.Id) -Detail $_.Exception.Message
+            }
+        }
+    }
+    if (-not $stopped) {
+        Write-Step -Kind 'info' -Text 'No OpenCode server process was running.'
+    }
+    Write-Host ''
+    return 0
+}
+
+function Invoke-OpencodeStart {
+    Write-CommandHeader -Name 'opencode start' -Subtitle 'Start the OpenCode server'
+    $openCode = Resolve-OpenCode
+    if (-not $openCode) {
+        Write-Step -Kind 'fail' -Text 'OpenCode was not found on PATH.'
+        Write-Hint -Text 'Install it first: npm install -g opencode-ai'
+        Write-Host ''
+        return 1
+    }
+    try {
+        $startParams = @{
+            FilePath = $openCode
+            ArgumentList = @()
+            WorkingDirectory = $HOME
+        }
+        if ($script:OnWindows) {
+            $startParams.WindowStyle = 'Hidden'
+        }
+        $null = Start-Process @startParams
+        Write-Step -Kind 'ok' -Text 'Started OpenCode.'
+    } catch {
+        Write-Step -Kind 'fail' -Text 'Could not start OpenCode' -Detail $_.Exception.Message
+        Write-Host ''
+        return 1
+    }
+    Write-Host ''
+    return 0
+}
+
+function Invoke-OpencodeRestart {
+    Write-CommandHeader -Name 'opencode restart' -Subtitle 'Stop and restart the OpenCode server'
+    Invoke-OpencodeStop | Out-Null
+    Start-Sleep -Seconds 2
+    $exit = Invoke-OpencodeStart
+    return $exit
+}
+
 function Invoke-TorInstallPrompt {
     if ($env:CFW_TOR) {
         Write-TorMissing -Message 'CFW_TOR is set, but tor could not be resolved.'
@@ -3438,15 +3497,17 @@ function Get-CfwCompletionScript {
     return @'
 Register-ArgumentCompleter -CommandName cfw,cfw.ps1,cfw.cmd -Native -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
-    $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'tor', 'warp', 'help')
+    $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'tor', 'warp', 'opencode', 'help')
     $flags = @('--json', '--yes', '--help', '-h', '--init')
     $torSubcommands = @('status', 'enable', 'disable', 'rotate')
     $warpSubcommands = @('status', 'enable', 'disable', 'rotate')
+    $opencodeSubcommands = @('start', 'stop', 'restart')
     $current = [string]$wordToComplete
     $words = @($commandAst.CommandElements | ForEach-Object { [string]$_.Extent.Text })
     $pool = $commands + $flags
     if ($words.Count -ge 2 -and $words[1] -eq 'tor') { $pool = $torSubcommands + @('--help') }
     if ($words.Count -ge 2 -and $words[1] -eq 'warp') { $pool = $warpSubcommands + @('--help') }
+    if ($words.Count -ge 2 -and $words[1] -eq 'opencode') { $pool = $opencodeSubcommands + @('--help') }
     $candidates = @($pool) | Where-Object { $_ -like ($current + '*') } | Select-Object -Unique
     foreach ($candidate in $candidates) { [System.Management.Automation.CompletionResult]::new($candidate, $candidate, 'ParameterValue', $candidate) }
 }
@@ -3516,6 +3577,7 @@ function Show-Help {
         @('completion', 'Print PowerShell argument completion code'),
         @('tor', 'Tor subcommands: status, enable, disable, rotate'),
         @('warp', 'WARP subcommands: status, enable, disable, rotate'),
+        @('opencode', 'OpenCode subcommands: start, stop, restart'),
         @('help', 'Show this help')
     )
     foreach ($item in $commands) {
@@ -3553,6 +3615,9 @@ function Show-Help {
     Write-Host '    cfw warp enable' -ForegroundColor 'White'
     Write-Host '    cfw warp disable' -ForegroundColor 'White'
     Write-Host '    cfw warp rotate' -ForegroundColor 'White'
+    Write-Host '    cfw opencode stop' -ForegroundColor 'White'
+    Write-Host '    cfw opencode start' -ForegroundColor 'White'
+    Write-Host '    cfw opencode restart' -ForegroundColor 'White'
     Write-Host ''
     Write-SectionLabel 'Tor subcommands'
     $torCommands = @(
@@ -3574,6 +3639,17 @@ function Show-Help {
         @('warp rotate', 'Rotate WARP identity (registration delete/new) and purge free identity')
     )
     foreach ($item in $warpCommands) {
+        Write-Host ('    {0}' -f $item[0].PadRight(18)) -NoNewline -ForegroundColor 'Cyan'
+        Write-Host $item[1] -ForegroundColor 'Gray'
+    }
+    Write-Host ''
+    Write-SectionLabel 'OpenCode subcommands'
+    $opencodeCommands = @(
+        @('opencode start', 'Start the OpenCode server'),
+        @('opencode stop', 'Stop the running OpenCode server process'),
+        @('opencode restart', 'Stop and restart the OpenCode server')
+    )
+    foreach ($item in $opencodeCommands) {
         Write-Host ('    {0}' -f $item[0].PadRight(18)) -NoNewline -ForegroundColor 'Cyan'
         Write-Host $item[1] -ForegroundColor 'Gray'
     }
@@ -3770,6 +3846,25 @@ try {
                 }
             }
         }
+        'opencode' {
+            $opencodeSubcommand = ''
+            if ($positionals.Count -gt 0) { $opencodeSubcommand = ([string]$positionals[0]).ToLowerInvariant() }
+            if ($positionals.Count -gt 1) { throw 'opencode accepts one subcommand: start, stop, or restart' }
+            switch ($opencodeSubcommand) {
+                '' { $exitCode = Invoke-OpencodeRestart }
+                'start' { $exitCode = Invoke-OpencodeStart }
+                'stop' { $exitCode = Invoke-OpencodeStop }
+                'restart' { $exitCode = Invoke-OpencodeRestart }
+                default {
+                    Write-Host ''
+                    Write-Host '  ✗ ' -NoNewline -ForegroundColor 'Red'
+                    Write-Host ('Unknown opencode subcommand: {0}' -f $opencodeSubcommand) -ForegroundColor 'Red'
+                    Write-Host '    Usage: cfw opencode <start|stop|restart>' -ForegroundColor 'DarkGray'
+                    Write-Host ''
+                    $exitCode = 1
+                }
+            }
+        }
         'help' { Show-Help; $exitCode = 0 }
         default {
             Write-Host ''
@@ -3792,15 +3887,17 @@ if ($env:CFW_COMPLETION -ne '0') {
     try {
         Register-ArgumentCompleter -CommandName cfw,cfw.ps1,cfw.cmd -Native -ScriptBlock {
             param($wordToComplete, $commandAst, $cursorPosition)
-            $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'tor', 'warp', 'help')
+            $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'tor', 'warp', 'opencode', 'help')
             $flags = @('--json', '--yes', '--help', '-h', '--init')
             $torSubcommands = @('status', 'enable', 'disable', 'rotate')
             $warpSubcommands = @('status', 'enable', 'disable', 'rotate')
+            $opencodeSubcommands = @('start', 'stop', 'restart')
             $current = [string]$wordToComplete
             $words = @($commandAst.CommandElements | ForEach-Object { [string]$_.Extent.Text })
             $pool = $commands + $flags
             if ($words.Count -ge 2 -and $words[1] -eq 'tor') { $pool = $torSubcommands + @('--help') }
             if ($words.Count -ge 2 -and $words[1] -eq 'warp') { $pool = $warpSubcommands + @('--help') }
+            if ($words.Count -ge 2 -and $words[1] -eq 'opencode') { $pool = $opencodeSubcommands + @('--help') }
             $candidates = @($pool) | Where-Object { $_ -like ($current + '*') } | Select-Object -Unique
             foreach ($candidate in $candidates) { [System.Management.Automation.CompletionResult]::new($candidate, $candidate, 'ParameterValue', $candidate) }
         }
