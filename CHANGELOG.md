@@ -2,6 +2,15 @@
 
 All notable changes to cfw are documented in this file.
 
+## [v1.5.0] - 2026-12-26
+
+### Added
+- `cfw warp` subcommand group mirroring `cfw tor`: `cfw warp status`, `cfw warp enable`, `cfw warp disable`, `cfw warp rotate` (WARP side of egress; `cfw status` still shows both WARP and Tor side by side).
+- Argument completion for `warp` subcommands (`status`, `enable`, `disable`, `rotate`).
+
+### Changed
+- Bumped version to `1.5.0`.
+
 ## [v1.4.1] - 2026-12-26
 
 ### Added

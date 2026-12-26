@@ -153,6 +153,15 @@ cfw tor disable
 cfw tor rotate
 ```
 
+Warp subcommands:
+
+```powershell
+cfw warp status
+cfw warp enable
+cfw warp disable
+cfw warp rotate
+```
+
 ## Commands
 
 Usage:
@@ -168,6 +177,10 @@ cfw --help
 | `enable` | Ensures a WARP registration exists, switches WARP to proxy mode, sets the proxy port to `40000`, connects, waits up to 30 s for `Connected` and up to 8 s for the local listener, probes the egress IP, saves prefs (`enabled: true`, `port: 40000`), and prints PowerShell export lines. Does not restart the engine. |
 | `disable` | Marks WARP egress disabled in prefs (`enabled: false`) and prints PowerShell and bash unset lines. WARP itself is not disconnected and the saved `tor` prefs are preserved. |
 | `rotate` | Refuses managed registrations. Otherwise runs up to 3 rotation attempts (disconnect, registration delete, registration new, reconnect in proxy mode, verify new egress IP), then purges the free OpenCode identity, and prints a result box. |
+| `warp status` | Read-only WARP view. Resolves `warp-cli`, reads `warp-cli --version`/`status`, checks the WARP proxy listener on `127.0.0.1:<port>` (prefs port, default `40000`), probes the egress IP, and shows prefs plus a suggested next command. `cfw status` shows both WARP and Tor side by side. |
+| `warp enable` | Ensures a WARP registration exists, switches WARP to proxy mode, sets the proxy port to `40000`, connects, waits up to 30 s for `Connected` and up to 8 s for the local listener, probes the egress IP, saves prefs (`enabled: true`, `port: 40000`), and prints PowerShell export lines. Does not restart the engine. |
+| `warp disable` | Marks WARP egress disabled in prefs (`enabled: false`) and prints PowerShell and bash unset lines. WARP itself is not disconnected and the saved `tor` prefs are preserved. |
+| `warp rotate` | Refuses managed registrations. Otherwise runs up to 3 rotation attempts (disconnect, registration delete, registration new, reconnect in proxy mode, verify new egress IP), then purges the free OpenCode identity, and prints a result box. |
 | `tor status` | Read-only. Shows the Tor binary, version from `tor --version`, on/off state (on only when the SOCKS5 listener is up; a control-only listener is not counted as running), configured ports, prefs, managed pid, and Tor egress IP probed through Tor SOCKS5. Missing Tor prints an install hint and exits 1. |
 | `tor enable` | Starts `tor -f <data dir>\tor\torrc` when Tor is not already listening (managed instance with SOCKS5, cookie-auth control port, and its own data/log files under the cfw data directory), waits for the SOCKS5 listener, verifies egress through Tor, saves `tor.enabled: true`, `tor.port`, `tor.socksPort`, `tor.controlPort`, `tor.managed`, and `tor.pid`, and prints `socks5h://127.0.0.1:9050` exports. An existing listener on the SOCKS port is reused only after a SOCKS5 probe and control-port authentication (or a matching running cfw-managed pid) confirm it is Tor; an unverified listener is rejected with exit 1 and prefs are not enabled. A cfw-managed Tor on different ports is stopped before starting on the new ports. |
 | `tor disable` | Stops the Tor process only when `cfw` started it (`managed` and recorded pid). Leaves an external Tor process running with a warning. Saves `tor.enabled: false` and prints PowerShell and bash unset snippets. |
@@ -197,7 +210,7 @@ cfw --help
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, including help, `status` when WARP or Tor is installed, `clear-identity` with nothing left to purge, and `rotate` when both rotation and purge succeeded. |
-| `1` | Failure: `warp-cli` not found for WARP commands, `tor` not found for Tor commands, failed `enable`, `tor enable`, or prefs save, managed registration refused, rotation failure, incomplete identity purge (including Python missing while `opencode.db` exists), unknown command or Tor subcommand, or unknown argument. |
+| `1` | Failure: `warp-cli` not found for WARP commands, `tor` not found for Tor commands, failed `enable`, `tor enable`, `warp enable`, or prefs save, managed registration refused, rotation failure, incomplete identity purge (including Python missing while `opencode.db` exists), unknown command or Tor/warp subcommand, or unknown argument. |
 
 ## Example `cfw status` output
 

@@ -3,7 +3,7 @@
     cfw - cfw Code Egress CLI.
 .DESCRIPTION
     Manual egress control for Cloudflare WARP + Tor + OpenCode on Windows, Linux, and macOS.
-    Commands: status, enable, disable, rotate, clear-identity, doctor, version, backup, restore, config, completion, tor (status, enable, disable, rotate), help.
+    Commands: status, enable, disable, rotate, clear-identity, doctor, version, backup, restore, config, completion, tor (status, enable, disable, rotate), warp (status, enable, disable, rotate), help.
 .NOTES
     Manual only: no auto-rotate, no shell profile hook. WARP and Tor installs require confirmation.
     Tor is optional: cfw runs tor with its own torrc when it starts a managed instance.
@@ -3303,13 +3303,15 @@ function Get-CfwCompletionScript {
     return @'
 Register-ArgumentCompleter -CommandName cfw,cfw.ps1,cfw.cmd -Native -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
-    $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'tor', 'help')
+    $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'tor', 'warp', 'help')
     $flags = @('--json', '--yes', '--help', '-h', '--init')
     $torSubcommands = @('status', 'enable', 'disable', 'rotate')
+    $warpSubcommands = @('status', 'enable', 'disable', 'rotate')
     $current = [string]$wordToComplete
     $words = @($commandAst.CommandElements | ForEach-Object { [string]$_.Extent.Text })
     $pool = $commands + $flags
     if ($words.Count -ge 2 -and $words[1] -eq 'tor') { $pool = $torSubcommands + @('--help') }
+    if ($words.Count -ge 2 -and $words[1] -eq 'warp') { $pool = $warpSubcommands + @('--help') }
     $candidates = @($pool) | Where-Object { $_ -like ($current + '*') } | Select-Object -Unique
     foreach ($candidate in $candidates) { [System.Management.Automation.CompletionResult]::new($candidate, $candidate, 'ParameterValue', $candidate) }
 }
@@ -3378,6 +3380,7 @@ function Show-Help {
         @('config', 'Show or edit effective configuration'),
         @('completion', 'Print PowerShell argument completion code'),
         @('tor', 'Tor subcommands: status, enable, disable, rotate'),
+        @('warp', 'WARP subcommands: status, enable, disable, rotate'),
         @('help', 'Show this help')
     )
     foreach ($item in $commands) {
@@ -3411,6 +3414,10 @@ function Show-Help {
     Write-Host '    cfw tor enable' -ForegroundColor 'White'
     Write-Host '    cfw tor disable' -ForegroundColor 'White'
     Write-Host '    cfw tor rotate' -ForegroundColor 'White'
+    Write-Host '    cfw warp status' -ForegroundColor 'White'
+    Write-Host '    cfw warp enable' -ForegroundColor 'White'
+    Write-Host '    cfw warp disable' -ForegroundColor 'White'
+    Write-Host '    cfw warp rotate' -ForegroundColor 'White'
     Write-Host ''
     Write-SectionLabel 'Tor subcommands'
     $torCommands = @(
@@ -3420,6 +3427,18 @@ function Show-Help {
         @('tor rotate', 'Send NEWNYM on the control port and verify a new Tor egress IP')
     )
     foreach ($item in $torCommands) {
+        Write-Host ('    {0}' -f $item[0].PadRight(18)) -NoNewline -ForegroundColor 'Cyan'
+        Write-Host $item[1] -ForegroundColor 'Gray'
+    }
+    Write-Host ''
+    Write-SectionLabel 'Warp subcommands'
+    $warpCommands = @(
+        @('warp status', 'Read-only WARP view: WARP registration, proxy mode, listener, egress IP, prefs, and suggested next command'),
+        @('warp enable', 'Connect WARP in proxy mode, verify egress, save prefs, print exports'),
+        @('warp disable', 'Mark WARP egress disabled in prefs, print unset lines'),
+        @('warp rotate', 'Rotate WARP identity (registration delete/new) and purge free identity')
+    )
+    foreach ($item in $warpCommands) {
         Write-Host ('    {0}' -f $item[0].PadRight(18)) -NoNewline -ForegroundColor 'Cyan'
         Write-Host $item[1] -ForegroundColor 'Gray'
     }
@@ -3596,6 +3615,26 @@ try {
                 }
             }
         }
+        'warp' {
+            $warpSubcommand = ''
+            if ($positionals.Count -gt 0) { $warpSubcommand = ([string]$positionals[0]).ToLowerInvariant() }
+            if ($positionals.Count -gt 1) { throw 'warp accepts one subcommand: status, enable, disable, or rotate' }
+            switch ($warpSubcommand) {
+                '' { $exitCode = Invoke-Status -Json:$jsonFlag }
+                'status' { $exitCode = Invoke-Status -Json:$jsonFlag }
+                'enable' { $exitCode = Invoke-Enable }
+                'disable' { $exitCode = Invoke-Disable }
+                'rotate' { $exitCode = Invoke-Rotate }
+                default {
+                    Write-Host ''
+                    Write-Host '  ✗ ' -NoNewline -ForegroundColor 'Red'
+                    Write-Host ('Unknown warp subcommand: {0}' -f $warpSubcommand) -ForegroundColor 'Red'
+                    Write-Host '    Usage: cfw warp <status|enable|disable|rotate>' -ForegroundColor 'DarkGray'
+                    Write-Host ''
+                    $exitCode = 1
+                }
+            }
+        }
         'help' { Show-Help; $exitCode = 0 }
         default {
             Write-Host ''
@@ -3618,13 +3657,15 @@ if ($env:CFW_COMPLETION -ne '0') {
     try {
         Register-ArgumentCompleter -CommandName cfw,cfw.ps1,cfw.cmd -Native -ScriptBlock {
             param($wordToComplete, $commandAst, $cursorPosition)
-            $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'tor', 'help')
+            $commands = @('status', 'enable', 'disable', 'rotate', 'clear-identity', 'doctor', 'version', 'backup', 'restore', 'config', 'completion', 'tor', 'warp', 'help')
             $flags = @('--json', '--yes', '--help', '-h', '--init')
             $torSubcommands = @('status', 'enable', 'disable', 'rotate')
+            $warpSubcommands = @('status', 'enable', 'disable', 'rotate')
             $current = [string]$wordToComplete
             $words = @($commandAst.CommandElements | ForEach-Object { [string]$_.Extent.Text })
             $pool = $commands + $flags
             if ($words.Count -ge 2 -and $words[1] -eq 'tor') { $pool = $torSubcommands + @('--help') }
+            if ($words.Count -ge 2 -and $words[1] -eq 'warp') { $pool = $warpSubcommands + @('--help') }
             $candidates = @($pool) | Where-Object { $_ -like ($current + '*') } | Select-Object -Unique
             foreach ($candidate in $candidates) { [System.Management.Automation.CompletionResult]::new($candidate, $candidate, 'ParameterValue', $candidate) }
         }
